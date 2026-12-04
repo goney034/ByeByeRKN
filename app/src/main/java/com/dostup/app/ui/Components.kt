@@ -79,8 +79,8 @@ fun RowScope.NavItem(selected: Boolean, onClick: () -> Unit, icon: ImageVector, 
         Modifier
             .weight(1f)
             .padding(horizontal = 6.dp, vertical = 2.dp)
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (focused) Palette.bgSurfaceAlt else Color.Transparent)
+            // Fork: the selected tab and the one under a remote are glass.
+            .then(if (selected || focused) Modifier.glass(RoundedCornerShape(14.dp), focused, tint = if (selected) Palette.brand else null) else Modifier.clip(RoundedCornerShape(14.dp)))
             .clickable(interaction, indication = null, onClick = onClick)
             .padding(top = 8.dp, bottom = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

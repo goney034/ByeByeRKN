@@ -40,6 +40,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.semantics.contentDescription
@@ -134,7 +136,21 @@ fun HomeScreen(
         }
     }
 
-    BoxWithConstraints(Modifier.fillMaxSize().background(Palette.bgBase).statusBarsPadding()) {
+    BoxWithConstraints(
+        Modifier.fillMaxSize().background(Palette.bgBase)
+            .drawBehind {
+                // Fork: two soft patches of colour, so the glass buttons have something behind them.
+                drawCircle(
+                    Brush.radialGradient(listOf(Palette.brand.copy(alpha = 0.20f), Color.Transparent), Offset(size.width * 0.85f, size.height * 0.10f), size.minDimension * 0.75f),
+                    radius = size.minDimension * 0.75f, center = Offset(size.width * 0.85f, size.height * 0.10f),
+                )
+                drawCircle(
+                    Brush.radialGradient(listOf(Palette.brand.copy(alpha = 0.12f), Color.Transparent), Offset(size.width * 0.1f, size.height * 0.85f), size.minDimension * 0.8f),
+                    radius = size.minDimension * 0.8f, center = Offset(size.width * 0.1f, size.height * 0.85f),
+                )
+            }
+            .statusBarsPadding(),
+    ) {
         ThemeToggle(Modifier.align(Alignment.TopEnd).padding(8.dp))
         // TVs and phones turned sideways: side by side, since a column doesn't fit the height.
         if (maxWidth > maxHeight && maxWidth >= WIDE_LAYOUT_MIN_WIDTH) {
@@ -178,11 +194,18 @@ private fun ConnectButton(status: VpnStatus, modifier: Modifier = Modifier, diam
     val sweep by animateFloatAsState(if (working) 160f else 360f, tween(500), label = "sweep")
     val glow by animateFloatAsState(if (connected) 1f else 0.35f, tween(600), label = "glow")
 
-    // Spins only while connecting, so an idle screen doesn't redraw every frame.
-    val rotation = remember { Animatable(0f) }
+    // Spins only while connecting, so an idle screen doesn't redraw every frame. The angle comes from
+    // the frame clock, not from an animation: phones that switch animations off (MIUI power saving,
+    // "remove animations") make animateTo finish at once, and the arc then looked frozen.
+    var rotation by remember { mutableFloatStateOf(0f) }
     LaunchedEffect(working) {
-        while (working && isActive) {
-            rotation.animateTo(rotation.value + 360f, tween(1000, easing = LinearEasing))
+        if (working) {
+            var last = withFrameNanos { it }
+            while (isActive) {
+                val now = withFrameNanos { it }
+                rotation = (rotation + (now - last) / 1_000_000_000f * 360f) % 360f
+                last = now
+            }
         }
     }
 
@@ -200,6 +223,15 @@ private fun ConnectButton(status: VpnStatus, modifier: Modifier = Modifier, diam
                 val stroke = (if (focused) 4.dp else 2.dp).toPx()
                 val radius = (size.minDimension - stroke) / 2
                 val color = if (focused && !connected) Palette.brand else ringColor.value
+                // Fork: a glass disc inside the ring.
+                val dark = AppTheme.isDark
+                drawCircle(
+                    brush = Brush.verticalGradient(
+                        listOf(Color.White.copy(alpha = if (dark) 0.14f else 0.85f), Color.White.copy(alpha = if (dark) 0.03f else 0.40f)),
+                    ),
+                    radius = radius - stroke,
+                    center = center,
+                )
                 // Soft glow on both sides of the ring, fading out over glowWidth.
                 val glowWidth = 30.dp.toPx()
                 val outer = radius + glowWidth
@@ -214,7 +246,7 @@ private fun ConnectButton(status: VpnStatus, modifier: Modifier = Modifier, diam
                     ),
                     radius = outer,
                 )
-                rotate(rotation.value) {
+                rotate(rotation) {
                     drawArc(
                         color = color,
                         startAngle = 100f,
@@ -317,9 +349,7 @@ private fun HomeChip(icon: ImageVector, label: String, onClick: () -> Unit) {
     val focused by interaction.collectIsFocusedAsState()
     Row(
         Modifier
-            .clip(RoundedCornerShape(12.dp))
-            .background(Palette.bgSurface)
-            .border(1.5.dp, if (focused) Palette.brand else Color.Transparent, RoundedCornerShape(12.dp))
+            .glass(RoundedCornerShape(12.dp), focused)
             .clickable(interaction, LocalIndication.current, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -413,7 +443,7 @@ private fun ThemeToggle(modifier: Modifier = Modifier) {
     Box(
         modifier
             .size(48.dp)
-            .clip(androidx.compose.foundation.shape.CircleShape)
+            .glass(androidx.compose.foundation.shape.CircleShape)
             .clickable(role = androidx.compose.ui.semantics.Role.Button) { AppTheme.toggle(context) }
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
