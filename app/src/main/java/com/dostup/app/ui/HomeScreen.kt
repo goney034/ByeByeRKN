@@ -136,21 +136,7 @@ fun HomeScreen(
         }
     }
 
-    BoxWithConstraints(
-        Modifier.fillMaxSize().background(Palette.bgBase)
-            .drawBehind {
-                // Fork: two soft patches of colour, so the glass buttons have something behind them.
-                drawCircle(
-                    Brush.radialGradient(listOf(Palette.brand.copy(alpha = 0.20f), Color.Transparent), Offset(size.width * 0.85f, size.height * 0.10f), size.minDimension * 0.75f),
-                    radius = size.minDimension * 0.75f, center = Offset(size.width * 0.85f, size.height * 0.10f),
-                )
-                drawCircle(
-                    Brush.radialGradient(listOf(Palette.brand.copy(alpha = 0.12f), Color.Transparent), Offset(size.width * 0.1f, size.height * 0.85f), size.minDimension * 0.8f),
-                    radius = size.minDimension * 0.8f, center = Offset(size.width * 0.1f, size.height * 0.85f),
-                )
-            }
-            .statusBarsPadding(),
-    ) {
+    BoxWithConstraints(Modifier.fillMaxSize().background(Palette.bgBase).statusBarsPadding()) {
         ThemeToggle(Modifier.align(Alignment.TopEnd).padding(8.dp))
         // TVs and phones turned sideways: side by side, since a column doesn't fit the height.
         if (maxWidth > maxHeight && maxWidth >= WIDE_LAYOUT_MIN_WIDTH) {
@@ -223,15 +209,6 @@ private fun ConnectButton(status: VpnStatus, modifier: Modifier = Modifier, diam
                 val stroke = (if (focused) 4.dp else 2.dp).toPx()
                 val radius = (size.minDimension - stroke) / 2
                 val color = if (focused && !connected) Palette.brand else ringColor.value
-                // Fork: a glass disc inside the ring.
-                val dark = AppTheme.isDark
-                drawCircle(
-                    brush = Brush.verticalGradient(
-                        listOf(Color.White.copy(alpha = if (dark) 0.14f else 0.85f), Color.White.copy(alpha = if (dark) 0.03f else 0.40f)),
-                    ),
-                    radius = radius - stroke,
-                    center = center,
-                )
                 // Soft glow on both sides of the ring, fading out over glowWidth.
                 val glowWidth = 30.dp.toPx()
                 val outer = radius + glowWidth
@@ -349,7 +326,9 @@ private fun HomeChip(icon: ImageVector, label: String, onClick: () -> Unit) {
     val focused by interaction.collectIsFocusedAsState()
     Row(
         Modifier
-            .glass(RoundedCornerShape(12.dp), focused)
+            .clip(RoundedCornerShape(12.dp))
+            .background(Palette.bgSurface)
+            .border(1.5.dp, if (focused) Palette.brand else Color.Transparent, RoundedCornerShape(12.dp))
             .clickable(interaction, LocalIndication.current, onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -443,7 +422,7 @@ private fun ThemeToggle(modifier: Modifier = Modifier) {
     Box(
         modifier
             .size(48.dp)
-            .glass(androidx.compose.foundation.shape.CircleShape)
+            .clip(androidx.compose.foundation.shape.CircleShape)
             .clickable(role = androidx.compose.ui.semantics.Role.Button) { AppTheme.toggle(context) }
             .semantics { contentDescription = label },
         contentAlignment = Alignment.Center,
