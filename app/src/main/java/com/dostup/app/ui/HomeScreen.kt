@@ -78,7 +78,6 @@ import com.dostup.app.data.SplitMode
 import com.dostup.app.data.Store
 import com.dostup.app.split.AppCatalog
 import com.dostup.app.system.BackgroundWork
-import com.dostup.app.update.ApkInstaller
 import com.dostup.app.update.UpdateChecker
 import com.dostup.app.vpn.ExitInfo
 import com.dostup.app.vpn.Traffic
@@ -303,20 +302,11 @@ private fun SplitChip(store: Store, onClick: () -> Unit) {
 @Composable
 private fun UpdateChip(version: String, url: String, repo: String) {
     val context = LocalContext.current
-    val state by ApkInstaller.state.collectAsStateWithLifecycle()
-    val label = when (val s = state) {
-        is ApkInstaller.State.Downloading -> stringResource(R.string.update_downloading, s.percent)
-        is ApkInstaller.State.Ready -> stringResource(R.string.update_install, version)
-        ApkInstaller.State.Failed -> stringResource(R.string.update_failed)
-        ApkInstaller.State.Idle -> stringResource(R.string.update_available, version)
-    }
-    HomeChip(Icons.Outlined.Info, label) {
-        // Fork: download inside the app and install. When that fails, the release page is the way out.
-        if (state == ApkInstaller.State.Failed) {
-            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
-        } else {
-            ApkInstaller.onTap(context, repo, version)
-        }
+    // Fork: the chip opens this fork's download page (GitHub Pages: <owner>.github.io/<repo>/);
+    // the release page is the fallback when that address cannot be built.
+    val page = repo.split("/").takeIf { it.size == 2 }?.let { (owner, name) -> "https://$owner.github.io/$name/" } ?: url
+    HomeChip(Icons.Outlined.Info, stringResource(R.string.update_available, version)) {
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, page.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
     }
 }
 
