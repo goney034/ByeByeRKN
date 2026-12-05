@@ -1,5 +1,9 @@
 package com.dostup.app.update
 
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -14,6 +18,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -45,13 +50,19 @@ object ApkInstaller {
             is State.Downloading -> Unit
             is State.Ready -> install(app, s.file)
             else -> {
+                // Without this permission Android would not open the installer; ask for it first, so a
+                // 15 MB download is not wasted. Granting it may restart the app: tap the chip again after.
+                if (!app.packageManager.canRequestPackageInstalls()) {
+                    allowInstalls(app)
+                    return
+                }
                 _state.value = State.Downloading(0)
                 scope.launch { download(app, repo, version) }
             }
         }
     }
 
-    private fun download(context: Context, repo: String, version: String) {
+    private suspend fun download(context: Context, repo: String, version: String) {
         val tag = "v$version"
         val name = "ByeByeRKN-fa-$tag.apk"
         val base = "https://github.com/$repo/releases/download/$tag/$name"
@@ -88,7 +99,7 @@ object ApkInstaller {
             check(expected == null || expected == actual) { "checksum differs" }
         }.onSuccess {
             _state.value = State.Ready(file)
-            install(context, file)
+            withContext(Dispatchers.Main) { install(context, file) }
         }.onFailure {
             Log.w(TAG, "update download failed: ${it.message}")
             file.delete()
@@ -96,22 +107,55 @@ object ApkInstaller {
         }
     }
 
-    private fun install(context: Context, file: File) {
-        if (!context.packageManager.canRequestPackageInstalls()) {
-            // The user allows this app to install once, on a system screen; tapping the chip again installs.
-            Toast.makeText(context, context.getString(R.string.update_allow_install), Toast.LENGTH_LONG).show()
+    private fun allowInstalls(context: Context) {
+        Toast.makeText(context, context.getString(R.string.update_allow_install), Toast.LENGTH_LONG).show()
+        runCatching {
             context.startActivity(
                 Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             )
-            return
         }
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-        val intent = Intent(Intent.ACTION_VIEW)
-            .setDataAndType(uri, "application/vnd.android.package-archive")
-            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        runCatching { context.startActivity(intent) }.onFailure { _state.value = State.Failed }
+    }
+
+    /** Must run on the main thread. Opens the installer, and also leaves a notification to tap, in case the phone blocks the direct start. */
+    private fun install(context: Context, file: File) {
+        runCatching {
+            if (!context.packageManager.canRequestPackageInstalls()) {
+                allowInstalls(context)
+                return
+            }
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
+            val intent = Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            notifyReady(context, intent)
+            context.startActivity(intent)
+        }.onFailure {
+            Log.w(TAG, "install failed: ${it.message}")
+            _state.value = State.Failed
+            Toast.makeText(context, context.getString(R.string.update_failed), Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun notifyReady(context: Context, installIntent: Intent) {
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL, context.getString(R.string.update_channel), NotificationManager.IMPORTANCE_HIGH),
+        )
+        val pending = PendingIntent.getActivity(context, 1, installIntent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        manager.notify(
+            NOTIFICATION_ID,
+            Notification.Builder(context, CHANNEL)
+                .setSmallIcon(R.drawable.ic_tile)
+                .setContentTitle(context.getString(R.string.app_name))
+                .setContentText(context.getString(R.string.update_ready))
+                .setContentIntent(pending)
+                .setAutoCancel(true)
+                .build(),
+        )
     }
 
     private const val TAG = "Dostup/Update"
+    private const val CHANNEL = "update"
+    private const val NOTIFICATION_ID = 3
 }

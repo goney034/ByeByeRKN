@@ -30,4 +30,6 @@
     <string name="update_install">نصب نسخه‌ی %1$s</string>
     <string name="update_failed">دانلود ناموفق بود. برای باز کردن صفحه‌ی ریلیز بزنید</string>
     <string name="update_allow_install">به ByeByeRKN اجازه‌ی نصب برنامه بدهید و دوباره روی نوار بزنید</string>
+    <string name="update_channel">به‌روزرسانی</string>
+    <string name="update_ready">آپدیت دانلود شد. برای نصب بزنید</string>
 </resources>

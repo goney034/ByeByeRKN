@@ -30,4 +30,6 @@
     <string name="update_install">Install version %1$s</string>
     <string name="update_failed">Download failed. Tap to open the release page</string>
     <string name="update_allow_install">Allow ByeByeRKN to install apps, then tap the notice again</string>
+    <string name="update_channel">Updates</string>
+    <string name="update_ready">Update downloaded. Tap to install</string>
 </resources>
