@@ -1,6 +1,7 @@
 [
   {
     "repo": "goney034/ByeByeRKN",
+    "featured": true,
     "name": "ByeByeRKN",
     "icon": "icon.webp",
     "tagline": {
@@ -11,6 +12,24 @@
       "fa": "با یک دکمه به اینترنت آزاد وصل شوید. برنامه‌ای ساده و سبک، با رابط کاملاً فارسی.",
       "en": "Connect to the open internet with one button. A simple, light app with a full Persian interface."
     },
+    "in_app_updates": true,
     "windows_tag": "windows-latest"
+  },
+  {
+    "name": {"fa": "دفتر کارکرد", "en": "Daftar Karkard"},
+    "icon": "karkard/boss.webp",
+    "version": "2.0.9",
+    "tagline": {
+      "fa": "حضور و غیاب و کارکرد کارکنان",
+      "en": "Staff attendance and work log"
+    },
+    "about": {
+      "fa": "دو برنامه‌ی جدا: یکی برای سرکارگر و یکی برای کارکنان. آمار با وای‌فای، هات‌اسپات یا بلوتوث منتقل می‌شود و تا تأیید سرکارگر روی گوشی کارکن می‌ماند.",
+      "en": "Two separate apps: one for the foreman and one for the staff. Reports travel over Wi-Fi, hotspot or Bluetooth and wait on the worker's phone until the foreman approves them."
+    },
+    "downloads": [
+      {"label": {"fa": "برنامه سرکارگر", "en": "Foreman app"}, "file": "karkard/DaftarKarkard.apk", "icon": "karkard/boss.webp"},
+      {"label": {"fa": "برنامه کارکنان", "en": "Staff app"}, "file": "karkard/KarkardMan.apk", "icon": "karkard/worker.webp"}
+    ]
   }
 ]

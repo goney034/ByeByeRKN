@@ -27,6 +27,10 @@ def asset(a):
 def main():
     apps = json.loads((HERE / "apps.json").read_text(encoding="utf-8"))
     for app in apps:
+        for d in app.get("downloads", []):  # apps whose files live in site/ instead of a GitHub release
+            d["size"] = (HERE / d["file"]).stat().st_size
+        if "repo" not in app:
+            continue
         releases = [r for r in gh(f"repos/{app['repo']}/releases?per_page=30") if not r["draft"]]
         windows_tag = app.get("windows_tag")
         stable = [r for r in releases if not r["prerelease"]]
@@ -49,7 +53,7 @@ def main():
         app["repo_url"] = f"https://github.com/{app['repo']}"
     data = {"generated": datetime.now(timezone.utc).isoformat(timespec="seconds"), "apps": apps}
     (HERE / "data.json").write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
-    print("apps:", len(apps), "releases:", sum(len(a["releases"]) for a in apps))
+    print("apps:", len(apps), "releases:", sum(len(a.get("releases", [])) for a in apps))
 
 
 main()
