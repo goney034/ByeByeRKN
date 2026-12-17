@@ -35,7 +35,7 @@ data class EndpointCatalog(
 
     companion object {
         val BUILT_IN = EndpointCatalog(
-            version = 2,
+            version = 3,
             ports = listOf(
                 500, 854, 859, 864, 878, 880, 890, 891, 894, 903, 908, 928, 934, 939, 942, 943, 945, 946,
                 955, 968, 987, 988, 1002, 1010, 1014, 1018, 1070, 1074, 1180, 1387, 1701, 1843, 2371, 2408,
@@ -57,6 +57,7 @@ data class EndpointCatalog(
             quicSni = listOf(
                 "yandex.ru", "ya.ru", "vk.com", "ozon.ru", "mail.ru", "rutube.ru",
                 "wildberries.ru", "avito.ru", "gosuslugi.ru", "dzen.ru",
+                "digikala.com", "aparat.com", "divar.ir", "snapp.ir", "torob.com",
             ),
         )
 

@@ -19,7 +19,7 @@ import kotlin.random.Random
  */
 class LiveEndpointSurveyTest {
     private val random = Random(20261113)
-    private val plain = Obfuscation.NONE.params()
+    private val params = Obfuscation.STUN.params()
 
     @Test
     fun surveyFamiliesAndPorts() = runBlocking {
@@ -27,7 +27,7 @@ class LiveEndpointSurveyTest {
         val account = WarpApi().register()
         val scanner = EndpointScanner(HandshakeProbe(Key.fromBase64(account.privateKey).bytes, Key.fromBase64(account.peerPublicKey).bytes))
 
-        suspend fun answered(endpoints: List<String>) = scanner.scanRoutes(endpoints.map { it to plain }).map { it.endpoint }.toSet()
+        suspend fun answered(endpoints: List<String>) = scanner.scanRoutes(endpoints.map { it to params }).map { it.endpoint }.toSet()
 
         // 1. Is the whole /24 of each known family served, or only .1-.10 as the app assumes?
         println("survey: known families, $HOSTS_PER_FAMILY random hosts from .11-.254, ports $OFFICIAL_PORTS")
@@ -63,7 +63,7 @@ class LiveEndpointSurveyTest {
         val account = WarpApi().register()
         val scanner = EndpointScanner(HandshakeProbe(Key.fromBase64(account.privateKey).bytes, Key.fromBase64(account.peerPublicKey).bytes))
         // A fresh registration takes a moment to reach the endpoints: wait until a known one answers.
-        val control = listOf("162.159.192.1:2408" to plain, "162.159.192.7:500" to plain)
+        val control = listOf("162.159.192.1:2408" to params, "162.159.192.7:500" to params)
         var before = 0
         for (attempt in 1..10) {
             before = scanner.scanRoutes(control).size
@@ -71,7 +71,7 @@ class LiveEndpointSurveyTest {
             kotlinx.coroutines.delay(1_000)
         }
         val endpoints = (1..10).flatMap { host -> OFFICIAL_PORTS.map { "162.159.193.$host:$it" } }
-        val ok = scanner.scanRoutes(endpoints.map { it to plain }).map { it.endpoint }
+        val ok = scanner.scanRoutes(endpoints.map { it to params }).map { it.endpoint }
         val after = scanner.scanRoutes(control).size
         println("survey: 162.159.193.1-10 on $OFFICIAL_PORTS: ${ok.size}/${endpoints.size} answer $ok")
         println("survey: control endpoints answered before: $before/2, after: $after/2")

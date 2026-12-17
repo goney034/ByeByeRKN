@@ -21,7 +21,12 @@ class HandshakeProbe(
     private val random = SecureRandom()
 
     /** Round-trip time of the handshake in milliseconds, or null if nothing came back. */
-    fun probe(address: InetSocketAddress, params: AwgParams, timeoutMs: Int): Long? {
+    fun probe(
+        address: InetSocketAddress,
+        params: AwgParams,
+        timeoutMs: Int,
+        onSent: (DatagramSocket) -> Unit = {},
+    ): Long? {
         if (address.isUnresolved) return null
         DatagramSocket().use { socket ->
             protect(socket)
@@ -38,6 +43,7 @@ class HandshakeProbe(
             val start = System.nanoTime()
             val deadline = start + timeoutMs * 1_000_000L
             socket.send(DatagramPacket(initiation, initiation.size))
+            onSent(socket)
 
             val buffer = ByteArray(512)
             while (true) {

@@ -40,6 +40,7 @@ object VpnNotification : GoBackend.ForegroundNotification {
                 exit?.city(context.resources.configuration.locales[0].language),
             ).joinToString(" · ")
             is VpnStatus.Working -> context.getString(R.string.status_connecting)
+            VpnStatus.Disconnecting -> context.getString(R.string.status_disconnecting)
             is VpnStatus.Failed -> if (wantConnected) context.getString(R.string.notification_retrying) else null
             VpnStatus.Disconnected -> null
         }

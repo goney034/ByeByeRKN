@@ -1,7 +1,8 @@
 package com.dostup.app.ui
 
 import android.content.Intent
-import androidx.compose.animation.Animatable
+import android.widget.Toast
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -19,6 +20,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,7 +31,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.Info
@@ -48,8 +52,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -89,6 +94,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.extra.SuperSwitch
 
 @Composable
 fun HomeScreen(
@@ -139,7 +145,7 @@ fun HomeScreen(
         ThemeToggle(Modifier.align(Alignment.TopEnd).padding(8.dp))
         // TVs and phones turned sideways: side by side, since a column doesn't fit the height.
         if (maxWidth > maxHeight && maxWidth >= WIDE_LAYOUT_MIN_WIDTH) {
-            Row(Modifier.fillMaxSize().padding(horizontal = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min = maxHeight).padding(horizontal = 32.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     chips()
                     Spacer(Modifier.height(16.dp))
@@ -152,7 +158,10 @@ fun HomeScreen(
                 Box(Modifier.weight(1f)) { ServerCard(status, traffic, store, exit, sheet = false) }
             }
         } else {
-            Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(
+                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).heightIn(min = maxHeight),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
                 Spacer(Modifier.height(16.dp))
                 chips()
                 Spacer(Modifier.weight(1f))
@@ -173,11 +182,8 @@ private val WIDE_LAYOUT_MIN_WIDTH = 600.dp
 private fun ConnectButton(status: VpnStatus, modifier: Modifier = Modifier, diameter: Dp = 190.dp, onClick: () -> Unit) {
     val connected = status is VpnStatus.Connected
     val working = status is VpnStatus.Working
-    val ringColor = remember { Animatable(Palette.textSecondary) }
-    val dark = AppTheme.isDark
-    LaunchedEffect(connected, dark) { ringColor.animateTo(if (connected) Palette.brand else Palette.textSecondary, tween(400)) }
-    val sweep by animateFloatAsState(if (working) 160f else 360f, tween(500), label = "sweep")
-    val glow by animateFloatAsState(if (connected) 1f else 0.35f, tween(600), label = "glow")
+    val active by animateFloatAsState(if (connected) 1f else 0f, tween(230), label = "ring")
+    val sweep by animateFloatAsState(if (working) 160f else 360f, tween(260), label = "sweep")
 
     // Spins only while connecting, so an idle screen doesn't redraw every frame. The angle comes from
     // the frame clock, not from an animation: phones that switch animations off (MIUI power saving,
@@ -203,46 +209,52 @@ private fun ConnectButton(status: VpnStatus, modifier: Modifier = Modifier, diam
     Box(
         modifier
             .size(diameter)
-            .scale(scale)
-            .drawBehind {
+            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .drawWithCache {
                 val stroke = (if (focused) 4.dp else 2.dp).toPx()
                 val radius = (size.minDimension - stroke) / 2
-                val color = if (focused && !connected) Palette.brand else ringColor.value
                 // Soft glow on both sides of the ring, fading out over glowWidth.
                 val glowWidth = 30.dp.toPx()
                 val outer = radius + glowWidth
-                drawCircle(
-                    brush = Brush.radialGradient(
+                fun halo(color: Color) = Brush.radialGradient(
                         0f to Color.Transparent,
                         (radius - glowWidth) / outer to Color.Transparent,
-                        radius / outer to color.copy(alpha = 0.22f * glow),
+                        radius / outer to color.copy(alpha = 0.22f),
                         1f to Color.Transparent,
-                        center = center,
+                        center = Offset(size.width / 2, size.height / 2),
                         radius = outer,
-                    ),
-                    radius = outer,
                 )
-                rotate(rotation) {
-                    drawArc(
-                        color = color,
-                        startAngle = 100f,
-                        sweepAngle = sweep,
-                        useCenter = false,
-                        topLeft = Offset(center.x - radius, center.y - radius),
-                        size = Size(radius * 2, radius * 2),
-                        style = Stroke(stroke, cap = StrokeCap.Round),
-                    )
+                val idle = if (focused) Palette.brand else Palette.textSecondary
+                val dim = halo(idle)
+                val bright = halo(Palette.brand)
+                val style = Stroke(stroke, cap = StrokeCap.Round)
+                onDrawBehind {
+                    val progress = active.coerceIn(0f, 1f)
+                    if (progress < 1f) drawCircle(dim, outer, alpha = 0.35f * (1f - progress))
+                    if (progress > 0f) drawCircle(bright, outer, alpha = progress)
+                    rotate(rotation) {
+                        drawArc(
+                            color = lerp(idle, Palette.brand, progress),
+                            startAngle = 100f,
+                            sweepAngle = sweep,
+                            useCenter = false,
+                            topLeft = Offset(center.x - radius, center.y - radius),
+                            size = Size(radius * 2, radius * 2),
+                            style = style,
+                        )
+                    }
                 }
             }
             // Clipped after drawing so the glow can spill outside the circle.
             .clip(RoundedCornerShape(50))
-            .clickable(interaction, indication = null, onClick = onClick),
+            .clickable(interaction, indication = null, enabled = status != VpnStatus.Disconnecting, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             when (status) {
                 is VpnStatus.Connected -> stringResource(R.string.action_disconnect)
                 is VpnStatus.Working -> stringResource(R.string.status_connecting)
+                VpnStatus.Disconnecting -> stringResource(R.string.status_disconnecting)
                 else -> stringResource(R.string.action_connect)
             },
             color = if (connected) Palette.brand else Palette.textPrimary,
@@ -263,6 +275,7 @@ private fun StatusLine(status: VpnStatus) {
     }
     val (text, color) = when (status) {
         VpnStatus.Disconnected -> stringResource(R.string.status_idle_hint) to Palette.textTertiary
+        VpnStatus.Disconnecting -> "" to Palette.textTertiary
         is VpnStatus.Working -> status.stage to Palette.textTertiary
         is VpnStatus.Failed -> status.message to Palette.danger
         is VpnStatus.Connected -> {
@@ -284,7 +297,7 @@ private fun StatusLine(status: VpnStatus) {
 private fun SplitChip(store: Store, onClick: () -> Unit) {
     val context = LocalContext.current
     val settings by store.settings.collectAsStateWithLifecycle()
-    val label by produceState(stringResource(R.string.split_tunnel), settings) {
+    val label by produceState(stringResource(R.string.split_tunnel), settings.splitMode, settings.excludedApps, settings.includedApps) {
         value = withContext(Dispatchers.IO) {
             val res = context.resources
             when (settings.splitMode) {
@@ -339,6 +352,7 @@ private fun ServerCard(status: VpnStatus, traffic: Traffic, store: Store, exit: 
             .fillMaxWidth()
             .clip(if (sheet) RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp) else RoundedCornerShape(24.dp))
             .background(Palette.bgSurface)
+            .animateContentSize(tween(230))
             .padding(start = 20.dp, end = 20.dp, top = if (sheet) 10.dp else 22.dp, bottom = 18.dp),
     ) {
         // The handle belongs to a sheet at the bottom of the screen, not to a card beside the button.
@@ -377,6 +391,24 @@ private fun ServerCard(status: VpnStatus, traffic: Traffic, store: Store, exit: 
                 Stat(stringResource(R.string.stat_received), formatBytes(traffic.rx))
                 Stat(stringResource(R.string.stat_sent), formatBytes(traffic.tx))
             }
+        }
+        if (!custom) {
+            val settings by store.settings.collectAsStateWithLifecycle()
+            val context = LocalContext.current
+            Spacer(Modifier.height(14.dp))
+            RowDivider()
+            SuperSwitch(
+                title = stringResource(R.string.quick_connect),
+                summary = stringResource(R.string.quick_connect_summary),
+                checked = settings.quickConnect,
+                insideMargin = PaddingValues(top = 12.dp, bottom = 2.dp),
+                onCheckedChange = { enabled ->
+                    store.updateSettings { it.copy(quickConnect = enabled) }
+                    if (status is VpnStatus.Connected || status is VpnStatus.Working) {
+                        Toast.makeText(context, R.string.quick_connect_next, Toast.LENGTH_SHORT).show()
+                    }
+                },
+            )
         }
     }
 }

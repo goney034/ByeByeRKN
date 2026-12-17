@@ -26,6 +26,19 @@ class RouteBook(
     /** The MASQUE route that was fully good here, worth trying before a fresh scan. */
     fun knownMasque(now: Long): MasqueRoute? = masque?.takeIf { it.good && now - it.okAt < ROUTE_TTL_MS }?.route
 
+    /** A fresh MASQUE success can be more recent than every cached AWG route. */
+    fun preferMasque(now: Long): Boolean {
+        val last = masque ?: return false
+        return knownMasque(now) != null && last.failures == 0 &&
+            routes.none { it.good && it.failures == 0 && it.okAt >= last.okAt }
+    }
+
+    /** Seed the first quick search with all verified routes, including regional fallbacks. */
+    fun forQuickConnect(): RouteBook = RouteBook(
+        routes.map { Route(it.candidate, true, it.okAt, it.failures) }.toMutableList(),
+        masque = masque?.let { MasqueResult(it.route, true, it.okAt, it.failures) },
+    )
+
     fun isMasqueFailing(now: Long): Boolean = now - masqueFailedAt < BAD_FAMILY_TTL_MS
 
     fun recordMasqueSuccess(route: MasqueRoute, good: Boolean, now: Long) {
@@ -128,8 +141,10 @@ class RouteBook(
             val array = root.getJSONArray("routes")
             for (i in 0 until array.length()) {
                 val item = array.getJSONObject(i)
+                // Ignore retired presets without losing the other routes for this network.
+                val candidate = runCatching { Candidate.fromJson(item.getString("c")) }.getOrNull() ?: continue
                 routes += Route(
-                    Candidate.fromJson(item.getString("c")),
+                    candidate,
                     item.getBoolean("good"),
                     item.getLong("okAt"),
                     item.getInt("failures"),

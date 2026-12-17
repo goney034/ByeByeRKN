@@ -6,6 +6,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.amnezia.awg.crypto.KeyPair
+import org.json.JSONException
 import org.json.JSONObject
 import java.io.IOException
 import java.security.KeyPairGenerator
@@ -148,6 +149,8 @@ class WarpApi(private val hosts: List<String> = DEFAULT_HOSTS) {
                 if (e.httpCode != null) throw e
                 Log.i(TAG, "registration via $host (${if (client === split) "split" else "direct"}) failed: ${e.message}")
                 lastError = e
+            } catch (e: JSONException) {
+                throw WarpApiException("Incomplete WARP API response", e)
             }
         }
         throw lastError ?: WarpApiException("no API hosts configured")

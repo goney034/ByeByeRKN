@@ -27,12 +27,15 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Diniboy1123/usque/androidcore/mtproxy"
 	"github.com/Diniboy1123/usque/api"
 	"github.com/Diniboy1123/usque/internal"
 )
 
 // Config is what the app sends on stdin.
 type Config struct {
+	WaitTelegram   bool   `json:"wait_telegram"`
+	AWG            string `json:"awg"`
 	PrivateKey     string `json:"private_key"`      // base64 DER of a P-256 key, PKCS#8 or SEC 1
 	EndpointPubKey string `json:"endpoint_pub_key"` // PEM, the server key to pin
 	Endpoint       string `json:"endpoint"`         // ip:port
@@ -56,15 +59,16 @@ func main() {
 		fatal(errors.New("usage: androidcore SOCKET_PATH < config.json"))
 	}
 	var cfg Config
-	if err := json.NewDecoder(os.Stdin).Decode(&cfg); err != nil {
+	updates := json.NewDecoder(os.Stdin)
+	if err := updates.Decode(&cfg); err != nil {
 		fatal(fmt.Errorf("read config: %w", err))
 	}
-	if err := run(cfg, os.Args[1]); err != nil {
+	if err := run(cfg, os.Args[1], updates); err != nil {
 		fatal(err)
 	}
 }
 
-func run(cfg Config, socketPath string) error {
+func run(cfg Config, socketPath string, updates *json.Decoder) error {
 	app, err := dialApp(socketPath)
 	if err != nil {
 		return err
@@ -74,6 +78,26 @@ func run(cfg Config, socketPath string) error {
 		return err
 	}
 	api.SocketControl = app.protectControl
+
+	mtu := cfg.MTU
+	if mtu == 0 {
+		mtu = 1280
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	stopOnSignal(cancel)
+	stopWhenOrphaned(cancel)
+	device := &countingDevice{file: tun}
+	if cfg.WaitTelegram {
+		device.waitTelegram = true
+	}
+	// With the switch enabled, wait for the proxy list while WARP connects.
+	go device.telegramUpdates(ctx, updates, mtu)
+	defer device.stopTelegram()
+	go reportStats(ctx, device)
+	if cfg.AWG != "" {
+		return runAWG(ctx, app, device, cfg.AWG, mtu)
+	}
 
 	privKey, err := parsePrivateKey(cfg.PrivateKey)
 	if err != nil {
@@ -101,18 +125,6 @@ func run(cfg Config, socketPath string) error {
 	if err != nil {
 		return fmt.Errorf("endpoint %q: %w", cfg.Endpoint, err)
 	}
-	mtu := cfg.MTU
-	if mtu == 0 {
-		mtu = 1280
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	stopOnSignal(cancel)
-	stopWhenOrphaned(cancel)
-
-	device := &countingDevice{file: tun}
-	go reportStats(ctx, device)
 
 	api.MaintainTunnel(ctx, api.MaintainTunnelConfig{
 		TLSConfig:       tlsConfig,
@@ -194,16 +206,117 @@ func (a *appConn) protectControl(_, _ string, c syscall.RawConn) error {
 
 // countingDevice is the VPN interface, counting bytes the way the app shows them.
 type countingDevice struct {
-	file   *os.File
-	rx, tx atomic.Uint64
+	file         *os.File
+	routeMu      sync.Mutex
+	waitTelegram bool
+	firstSyn     time.Time
+	pending      [][]byte
+	hasPending   atomic.Bool
+	telegram     *mtproxy.Router
+	rx, tx       atomic.Uint64
+}
+
+func (d *countingDevice) stopTelegram() {
+	d.routeMu.Lock()
+	defer d.routeMu.Unlock()
+	if d.telegram != nil {
+		d.telegram.Close()
+		d.telegram = nil
+	}
+}
+
+func (d *countingDevice) telegramUpdates(ctx context.Context, updates *json.Decoder, mtu int) {
+	for {
+		var update struct {
+			Proxies []mtproxy.Proxy `json:"proxies"`
+		}
+		if err := updates.Decode(&update); err != nil {
+			return
+		}
+		d.stopTelegram()
+		if len(update.Proxies) == 0 {
+			d.routeMu.Lock()
+			d.waitTelegram = false
+			d.routeMu.Unlock()
+			continue
+		}
+		router, err := mtproxy.New(ctx, update.Proxies, mtu, d.file)
+		if err != nil {
+			log.Printf("Telegram MTProxy disabled: %v", err)
+			continue
+		}
+		router.OnConfirmed = func(endpoint string) {
+			emit(event{Event: "telegram-confirmed", Proxy: endpoint})
+		}
+		d.routeMu.Lock()
+		d.telegram = router
+		d.waitTelegram = false
+		if len(d.pending) > 0 {
+			log.Printf("Telegram MTProxy routing %d early SYNs", len(d.pending))
+			for _, packet := range d.pending {
+				router.Handle(packet)
+			}
+			d.pending = nil
+			d.hasPending.Store(false)
+		}
+		d.routeMu.Unlock()
+		router.Start()
+	}
+}
+
+func (d *countingDevice) handleTelegram(packet []byte) bool {
+	d.routeMu.Lock()
+	defer d.routeMu.Unlock()
+	if d.waitTelegram && len(d.pending) < 32 && mtproxy.IsOpening(packet) {
+		if len(d.pending) == 0 {
+			d.firstSyn = time.Now()
+		}
+		d.pending = append(d.pending, append([]byte(nil), packet...))
+		d.hasPending.Store(true)
+		return true
+	}
+	return d.telegram != nil && d.telegram.Handle(packet)
+}
+
+// While WARP connects, Android can already start Telegram connections.
+// Release the original SYNs to WARP if the proxy list is slow or unavailable.
+func (d *countingDevice) pendingDirect(buf []byte) int {
+	if !d.hasPending.Load() {
+		return 0
+	}
+	d.routeMu.Lock()
+	defer d.routeMu.Unlock()
+	if len(d.pending) == 0 {
+		return 0
+	}
+	if d.waitTelegram && time.Since(d.firstSyn) < 2*time.Second {
+		return 0
+	}
+	d.waitTelegram = false
+	n := copy(buf, d.pending[0])
+	d.pending[0] = nil
+	d.pending = d.pending[1:]
+	if len(d.pending) == 0 {
+		d.hasPending.Store(false)
+	}
+	return n
 }
 
 func (d *countingDevice) ReadPacket(buf []byte) (int, error) {
-	n, err := d.file.Read(buf)
-	if n > 0 {
-		d.tx.Add(uint64(n))
+	for {
+		if n := d.pendingDirect(buf); n > 0 {
+			d.tx.Add(uint64(n))
+			return n, nil
+		}
+		n, err := d.file.Read(buf)
+		if err == nil && d.handleTelegram(buf[:n]) {
+			continue
+		}
+		if n > 0 {
+			d.tx.Add(uint64(n))
+		}
+		return n, err
 	}
-	return n, err
 }
 
 func (d *countingDevice) WritePacket(pkt []byte) error {
@@ -287,6 +400,7 @@ func stopWhenOrphaned(cancel context.CancelFunc) {
 
 type event struct {
 	Event string `json:"event"`
+	Proxy string `json:"proxy,omitempty"`
 	Error string `json:"error,omitempty"`
 	Rx    uint64 `json:"rx,omitempty"`
 	Tx    uint64 `json:"tx,omitempty"`

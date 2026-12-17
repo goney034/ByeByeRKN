@@ -13,7 +13,7 @@ class RouteBookTest {
     private val now = 1_800_000_000_000L
     private val day = 24 * 3600 * 1000L
 
-    private fun route(endpoint: String, mask: Obfuscation = Obfuscation.LIGHT) = Candidate(endpoint, mask.params(), 40)
+    private fun route(endpoint: String, mask: Obfuscation = Obfuscation.STUN) = Candidate(endpoint, mask.params(), 40)
 
     @Test
     fun goodRoutesComeFirst() {
@@ -145,6 +145,36 @@ class RouteBookTest {
         val book = RouteBook.fromJson(old)
         assertTrue(book.isBadFamily("8.35.211.1:1", now))
         assertEquals(null, book.knownMasque(now))
+    }
+
+    @Test
+    fun retiredPresetsDoNotDiscardOtherSavedRoutes() {
+        val book = RouteBook()
+        book.recordSuccess(route("192.0.2.1:500", Obfuscation.SIP), true, now)
+        book.recordSuccess(route("192.0.2.2:500", Obfuscation.DNS), true, now)
+        book.recordSuccess(route("192.0.2.3:500"), true, now)
+        book.recordMasqueSuccess(MasqueRoute.HTTP2, true, now)
+        val old = book.toJson().replace("SIP", "LIGHT").replace("DNS", "NONE")
+        val restored = RouteBook.fromJson(old)
+        assertEquals(listOf("192.0.2.3:500"), restored.knownGood(now).map { it.endpoint })
+        assertEquals(MasqueRoute.HTTP2, restored.knownMasque(now))
+    }
+
+    @Test
+    fun quickSearchCanReuseVerifiedFallbacksWithoutChangingStandardQuality() {
+        val standard = RouteBook()
+        val awg = route("192.0.2.10:500")
+        standard.recordSuccess(awg, false, now)
+        standard.recordMasqueSuccess(MasqueRoute.HTTP2, false, now + 1)
+        val quick = standard.forQuickConnect()
+        assertEquals(listOf(awg), quick.knownGood(now + 2))
+        assertFalse(quick.isBadFamily(awg.endpoint, now + 2))
+        assertTrue(quick.preferMasque(now + 2))
+        quick.recordSuccess(awg, true, now + 3)
+        assertFalse(quick.preferMasque(now + 4))
+        assertTrue(standard.knownGood(now + 4).isEmpty())
+        assertTrue(standard.isBadFamily(awg.endpoint, now + 4))
+        assertEquals(null, standard.knownMasque(now + 4))
     }
 
     @Test

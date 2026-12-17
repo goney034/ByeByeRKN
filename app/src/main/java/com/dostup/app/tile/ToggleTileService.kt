@@ -68,6 +68,7 @@ class ToggleTileService : TileService() {
             tile.subtitle = when (status) {
                 is VpnStatus.Connected -> getString(R.string.notification_connected)
                 is VpnStatus.Working -> getString(R.string.status_connecting)
+                VpnStatus.Disconnecting -> getString(R.string.status_disconnecting)
                 is VpnStatus.Failed -> getString(R.string.tile_error)
                 VpnStatus.Disconnected -> getString(R.string.tile_disconnected)
             }

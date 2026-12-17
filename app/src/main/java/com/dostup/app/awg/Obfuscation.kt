@@ -23,18 +23,16 @@ enum class Obfuscation(
     val junkSpread: IntRange,
     val firstPacket: FirstPacket,
 ) {
-    LIGHT(R.string.obf_light, R.string.obf_light_summary, 3..6, 40..64, 20..60, FirstPacket.NONE),
     QUIC(R.string.obf_quic, R.string.obf_quic_summary, 3..6, 40..64, 20..60, FirstPacket.QUIC),
     STUN(R.string.obf_stun, R.string.obf_stun_summary, 3..6, 40..64, 20..60, FirstPacket.STUN),
     DNS(R.string.obf_dns, R.string.obf_dns_summary, 3..6, 40..64, 20..60, FirstPacket.DNS),
     SIP(R.string.obf_sip, R.string.obf_sip_summary, 3..6, 40..64, 20..60, FirstPacket.SIP),
-    HEAVY(R.string.obf_heavy, R.string.obf_heavy_summary, 60..120, 20..40, 300..800, FirstPacket.NONE),
-    NONE(R.string.obf_none, R.string.obf_none_summary, 0..0, 0..0, 0..0, FirstPacket.NONE);
+    HEAVY(R.string.obf_heavy, R.string.obf_heavy_summary, 60..120, 20..40, 300..800, FirstPacket.NONE);
 
     fun params(sni: String? = null): AwgParams {
         val jc = junkCount.pick()
-        val jmin = if (jc == 0) 0 else junkMin.pick()
-        val jmax = if (jc == 0) 0 else (jmin + junkSpread.pick()).coerceAtMost(MAX_JUNK)
+        val jmin = junkMin.pick()
+        val jmax = (jmin + junkSpread.pick()).coerceAtMost(MAX_JUNK)
         val i1 = when (firstPacket) {
             FirstPacket.NONE -> null
             FirstPacket.QUIC -> QuicMask.build(sni?.takeIf { it.isNotBlank() } ?: QuicMask.randomSni())
@@ -48,9 +46,6 @@ enum class Obfuscation(
     companion object {
         /** AmneziaWG rejects junk packets larger than this. */
         const val MAX_JUNK = 1280
-
-        /** Order tried by the automatic mode: the best disguises first, then ever more desperate ones. */
-        val autoOrder = listOf(QUIC, STUN, LIGHT, DNS, SIP, HEAVY, NONE)
 
         private val random = SecureRandom()
 

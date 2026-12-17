@@ -2,14 +2,15 @@ package com.dostup.app.probe
 
 import com.dostup.app.awg.AwgParams
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.util.Collections
-import java.util.concurrent.atomic.AtomicInteger
 import kotlin.random.Random
 
 object WarpEndpoints {
@@ -107,22 +108,67 @@ class EndpointScanner(
     suspend fun scanRoutes(
         routes: List<Pair<String, AwgParams>>,
         onProgress: (done: Int, total: Int, found: Int) -> Unit = { _, _, _ -> },
-    ): List<Hit> {
-        val hits = Collections.synchronizedList(mutableListOf<Hit>())
-        val done = AtomicInteger()
-        coroutineScope {
-            val semaphore = Semaphore(PARALLELISM)
-            for ((endpoint, params) in routes) {
-                launch(Dispatchers.IO) {
-                    semaphore.withPermit {
-                        val rtt = runCatching { probe.probe(resolve(endpoint), params, TIMEOUT_MS) }.getOrNull()
-                        if (rtt != null) hits += Hit(endpoint, params, rtt)
-                        onProgress(done.incrementAndGet(), routes.size, hits.size)
-                    }
+    ): List<Hit> = scanUntil(routes, onProgress) { false }.orEmpty()
+
+    private sealed interface ProbeEvent {
+        class Sent(val socket: DatagramSocket) : ProbeEvent
+        class Done(val socket: DatagramSocket?, val hit: Hit?) : ProbeEvent
+    }
+
+    /**
+     * Only overlap receiving replies with the real tunnel. All probe initiations must have
+     * left first, since they use the same WireGuard key. A successful early attempt returns
+     * null and closes pending receives. Otherwise the caller gets the full sorted batch.
+     */
+    suspend fun scanUntil(
+        routes: List<Pair<String, AwgParams>>,
+        onProgress: (done: Int, total: Int, found: Int) -> Unit = { _, _, _ -> },
+        tryEarly: suspend (List<Hit>) -> Boolean,
+    ): List<Hit>? = coroutineScope {
+        // Each probe emits at most two events, including while the caller is testing a tunnel.
+        val events = Channel<ProbeEvent>(Channel.UNLIMITED, onUndeliveredElement = {
+            if (it is ProbeEvent.Sent) it.socket.close()
+        })
+        val semaphore = Semaphore(PARALLELISM)
+        for ((endpoint, params) in routes) {
+            launch(Dispatchers.IO) {
+                semaphore.withPermit {
+                    var sent: DatagramSocket? = null
+                    val rtt = runCatching {
+                        probe.probe(resolve(endpoint), params, TIMEOUT_MS) { socket ->
+                            sent = socket
+                            if (events.trySend(ProbeEvent.Sent(socket)).isFailure) socket.close()
+                        }
+                    }.getOrNull()
+                    events.trySend(ProbeEvent.Done(sent, rtt?.let { Hit(endpoint, params, it) }))
                 }
             }
         }
-        return synchronized(hits) { hits.sortedBy { it.rttMs } }
+        val waiting = mutableSetOf<DatagramSocket>()
+        val hits = mutableListOf<Hit>()
+        var done = 0
+        var evaluatedHits = 0
+        try {
+            while (done < routes.size) {
+                ensureActive()
+                when (val event = events.receive()) {
+                    is ProbeEvent.Sent -> waiting.add(event.socket)
+                    is ProbeEvent.Done -> {
+                        event.socket?.let { waiting.remove(it) }
+                        event.hit?.let { hits.add(it) }
+                        onProgress(++done, routes.size, hits.size)
+                    }
+                }
+                if (waiting.isNotEmpty() && done + waiting.size == routes.size && hits.size > evaluatedHits) {
+                    evaluatedHits = hits.size
+                    if (tryEarly(hits.sortedBy { it.rttMs })) return@coroutineScope null
+                }
+            }
+            hits.sortedBy { it.rttMs }
+        } finally {
+            waiting.forEach { it.close() }
+            events.cancel()
+        }
     }
 
     private companion object {

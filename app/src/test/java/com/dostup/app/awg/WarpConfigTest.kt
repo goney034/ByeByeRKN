@@ -37,7 +37,7 @@ class WarpConfigTest {
 
     @Test
     fun applySplitReplacesImportedAppLists() {
-        val imported = WarpConfig.render(account, "1.2.3.4:500", Obfuscation.NONE.params(), listOf("1.1.1.1"), SplitRule(included = listOf("a.b")))
+        val imported = WarpConfig.render(account, "1.2.3.4:500", Obfuscation.DNS.params(), listOf("1.1.1.1"), SplitRule(included = listOf("a.b")))
         val replaced = WarpConfig.applySplit(imported, SplitRule(excluded = listOf("c.d")))
         val config = parse(replaced)
         assertEquals(emptySet<String>(), config.getInterface().includedApplications)

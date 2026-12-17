@@ -10,6 +10,7 @@ import android.util.Log
 import com.dostup.app.warp.MasqueAccount
 import kotlinx.coroutines.delay
 import org.amnezia.awg.backend.GoBackend
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileDescriptor
@@ -22,7 +23,7 @@ import kotlin.concurrent.thread
  * VPN interface, and excluding each of its sockets from the VPN (VpnService.protect), without
  * which the tunnel would route into itself. The core reports on stdout, one JSON object a line.
  */
-class MasqueTunnel(private val context: Context) {
+class MasqueTunnel(private val context: Context, private val onTelegramConfirmed: (String) -> Unit) {
     private val binary = File(context.applicationInfo.nativeLibraryDir, BINARY)
     private val socketFile = File(context.noBackupFilesDir, "masque.sock")
 
@@ -43,7 +44,6 @@ class MasqueTunnel(private val context: Context) {
     val available: Boolean get() = binary.exists()
 
     /** [endpoint] is host:port, the address the registration gave unless the caller knows better. */
-    @Synchronized
     fun start(
         tun: ParcelFileDescriptor,
         account: MasqueAccount,
@@ -51,7 +51,39 @@ class MasqueTunnel(private val context: Context) {
         sni: String,
         mtu: Int,
         endpoint: String = "${account.endpointV4}:$PORT",
+        waitForTelegramRoute: Boolean = false,
     ) {
+        startCore(tun, coreConfig(account, route, sni, mtu, endpoint).put("wait_telegram", waitForTelegramRoute))
+    }
+
+    fun startAwg(tun: ParcelFileDescriptor, config: String, mtu: Int) {
+        startCore(tun, JSONObject().put("awg", config).put("mtu", mtu).put("wait_telegram", true))
+    }
+
+    private fun Process.send(message: JSONObject) {
+        outputStream.write((message.toString() + "\n").toByteArray())
+        outputStream.flush()
+    }
+
+    /** Bind updates to this process so a late download cannot enable a replacement tunnel. */
+    @Synchronized
+    fun telegramUpdater(): (JSONArray) -> Unit {
+        val target = process
+        return { list ->
+            synchronized(this) {
+                if (target != null && target === process && target.isAlive) {
+                    try {
+                        target.send(JSONObject().put("proxies", list))
+                    } catch (_: IOException) {
+                        Log.w(TAG, "MTProxy update failed")
+                    }
+                }
+            }
+        }
+    }
+
+    @Synchronized
+    private fun startCore(tun: ParcelFileDescriptor, config: JSONObject) {
         stop()
         connected = false
         lastError = null
@@ -65,7 +97,7 @@ class MasqueTunnel(private val context: Context) {
         val server = LocalServerSocket(listening.fileDescriptor).also { this.server = it }
 
         val process = ProcessBuilder(binary.absolutePath, socketFile.absolutePath).start().also { this.process = it }
-        process.outputStream.use { it.write(coreConfig(account, route, sni, mtu, endpoint).toString().toByteArray()) }
+        process.send(config)
 
         thread(name = "masque-control", isDaemon = true) { serve(server, tun.fileDescriptor) }
         thread(name = "masque-events", isDaemon = true) { readEvents(process) }
@@ -93,6 +125,7 @@ class MasqueTunnel(private val context: Context) {
     @Synchronized
     fun stop() {
         process?.destroy()
+        runCatching { process?.outputStream?.close() }
         process?.waitForExitQuietly()
         process = null
         runCatching { server?.close() }
@@ -145,8 +178,10 @@ class MasqueTunnel(private val context: Context) {
     private fun readEvents(process: Process) {
         runCatching {
             process.inputStream.bufferedReader().forEachLine { line ->
+                    if (this.process !== process) return@forEachLine
                 val event = runCatching { JSONObject(line) }.getOrNull() ?: return@forEachLine
                 when (event.optString("event")) {
+                    "telegram-confirmed" -> event.optString("proxy").takeIf { it.isNotBlank() }?.let(onTelegramConfirmed)
                     "connected" -> {
                         connected = true
                         Log.i(TAG, "connected")

@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources xmlns:tools="http://schemas.android.com/tools" tools:locale="ru">
-    <!-- Russian is the default; English lives in values-en. These are the same in every language. -->
+    <!-- Russian is the default; translations live in values-en and values-fa. -->
     <string name="app_name" translatable="false">ByeByeRKN</string>
     <string name="add_blocked_summary" translatable="false">Telegram, YouTube, Discord, Instagram, WhatsApp</string>
     <string name="dns" translatable="false">DNS</string>
@@ -22,8 +22,12 @@
 
     <!-- Home -->
     <string name="action_connect">Подключиться</string>
+    <string name="quick_connect">Быстрое подключение</string>
+    <string name="quick_connect_summary">Без проверки региона и Telegram</string>
+    <string name="quick_connect_next">Режим изменится при следующем подключении</string>
     <string name="action_disconnect">Отключиться</string>
     <string name="status_connecting">Подключение…</string>
+    <string name="status_disconnecting">Отключение…</string>
     <string name="status_idle_hint">Сервер и маскировка подберутся сами</string>
     <string name="status_connected">Подключено · %1$s</string>
     <string name="status_connected_unverified">Подключено без проверки трафика · %1$s</string>
@@ -121,6 +125,8 @@
     <string name="toast_reregister">Новая регистрация будет при следующем подключении</string>
     <string name="section_about">О приложении</string>
     <string name="language">Язык</string>
+    <string name="telegram_channel">Канал в Telegram</string>
+    <string name="err_open_link">Не удалось открыть ссылку. Установите Telegram или браузер.</string>
     <string name="licenses">Лицензии</string>
     <string name="licenses_summary">amneziawg-android, amneziawg-go и usque (Apache-2.0 / MIT), на основе WireGuard®. Не связано с Cloudflare; WARP — сервис Cloudflare, Inc.</string>
     <string name="save">Сохранить</string>
@@ -128,16 +134,12 @@
     <string name="dns_adguard">AdGuard (без рекламы)</string>
 
     <!-- Disguises -->
-    <string name="obf_light">Лёгкая</string>
-    <string name="obf_light_summary">Несколько мусорных пакетов перед рукопожатием</string>
     <string name="obf_quic_summary">Первый пакет — HTTP/3 к обычному сайту</string>
     <string name="obf_stun_summary">Первый пакет — как в видеозвонках WebRTC</string>
     <string name="obf_dns_summary">Первый пакет — DNS-запрос</string>
     <string name="obf_sip_summary">Первый пакет — как в IP-телефонии</string>
     <string name="obf_heavy">Усиленная</string>
     <string name="obf_heavy_summary">Много мусорных пакетов, для жёстких сетей</string>
-    <string name="obf_none">Без маскировки</string>
-    <string name="obf_none_summary">Обычный WireGuard</string>
 
     <!-- Connection progress and errors -->
     <string name="st_registering">Регистрация в WARP…</string>
@@ -155,7 +157,7 @@
     <string name="custom_endpoint">свой конфиг</string>
     <string name="err_whitelist">Похоже, оператор включил белые списки: открыты только разрешённые сайты, VPN так не пройдёт.</string>
     <string name="err_no_server">Ни один сервер не ответил.</string>
-    <string name="err_register">Не удалось зарегистрироваться в WARP: %1$s. Если API Cloudflare недоступен в вашей сети, импортируйте готовый конфиг в настройках.</string>
+    <string name="err_register">Попробуйте зайти в приложение с другой сети.</string>
     <string name="err_background">Android не дал включить VPN в фоне. Нажмите «Подключиться».</string>
     <string name="err_custom_no_handshake">Сервер из импортированного конфига не ответил на рукопожатие.</string>
     <string name="err_retry_in">%1$s Повторю через %2$s.</string>
@@ -209,6 +211,10 @@
     <string name="warp_plus_forgotten">Ключ забыт. Чтобы вернуться к бесплатному WARP, зарегистрируйтесь заново</string>
 
     <!-- Sharing -->
+    <string name="section_experimental">Экспериментальные функции</string>
+    <string name="telegram_proxy">Прокси для Telegram</string>
+    <string name="telegram_proxy_hint">Автоподбор MTProxy в любом регионе при включённом WARP</string>
+
     <string name="section_share">Раздача VPN</string>
     <string name="share_vpn">Раздавать VPN</string>
     <string name="share_vpn_summary">Ноутбук или телевизор в точке доступа телефона пойдут через VPN. Работает, пока VPN подключён</string>
