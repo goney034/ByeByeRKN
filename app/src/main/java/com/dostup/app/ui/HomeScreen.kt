@@ -37,6 +37,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Star
 import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -124,6 +125,8 @@ fun HomeScreen(
     }
     val chips: @Composable ColumnScope.() -> Unit = {
         SplitChip(store, openApps)
+        Spacer(Modifier.height(8.dp))
+        GameChip(vpn, status)
         newVersion?.let { version ->
             Spacer(Modifier.height(8.dp))
             UpdateChip(version, updates.releasesUrl, BuildConfig.RELEASES_REPO)
@@ -351,6 +354,26 @@ private fun HomeChip(icon: ImageVector, label: String, onClick: () -> Unit) {
         Icon(icon, null, Modifier.size(18.dp), tint = Palette.textTertiary)
         Spacer(Modifier.width(8.dp))
         Text(label, color = Palette.textSecondary, fontSize = 14.sp)
+    }
+}
+
+/** Fork: one tap measures routes and connects over the steadiest; the game list is the split chip. */
+@Composable
+private fun GameChip(vpn: VpnController, status: VpnStatus) {
+    val report by vpn.gameReport.collectAsStateWithLifecycle()
+    val done = report?.takeIf { status !is VpnStatus.Working }
+    val label = if (done == null) {
+        stringResource(R.string.game_optimize)
+    } else {
+        // Connecting verifies the route and may settle on another one: say so instead of claiming it.
+        val kept = status !is VpnStatus.Connected || status.endpoint == done.endpoint
+        stringResource(
+            if (kept) R.string.game_result else R.string.game_result_replaced,
+            done.pingMs, done.jitterMs, done.lossPercent,
+        )
+    }
+    HomeChip(Icons.Outlined.Star, label) {
+        if (status !is VpnStatus.Working) vpn.optimizeForGaming()
     }
 }
 

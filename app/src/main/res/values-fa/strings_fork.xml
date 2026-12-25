@@ -32,4 +32,9 @@
     <string name="update_allow_install">به ByeByeRKN اجازه‌ی نصب برنامه بدهید و دوباره روی نوار بزنید</string>
     <string name="update_channel">به‌روزرسانی</string>
     <string name="update_ready">آپدیت دانلود شد. برای نصب بزنید</string>
+    <string name="game_optimize">حالت گیم: پیدا کردن بهترین مسیر</string>
+    <string name="game_scanning">در حال پیدا کردن مسیر بازی…</string>
+    <string name="game_measuring">اندازه‌گیری مسیر</string>
+    <string name="game_result">تا WARP: %1$d ms · جیتر %2$d · لاس %3$d٪</string>
+    <string name="game_result_replaced">اندازه‌گیری %1$d ms، جیتر %2$d، لاس %3$d٪ بود، ولی مسیر دیگری وصل شد</string>
 </resources>

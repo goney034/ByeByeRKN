@@ -3,6 +3,7 @@ package com.dostup.app.vpn
 import android.app.ForegroundServiceStartNotAllowedException
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.VpnService
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
@@ -23,6 +24,7 @@ import com.dostup.app.masque.MasqueRoute
 import com.dostup.app.masque.MasqueTunnel
 import com.dostup.app.probe.EndpointScanner
 import com.dostup.app.probe.HandshakeProbe
+import com.dostup.app.probe.RouteQuality
 import com.dostup.app.probe.TelegramProbe
 import com.dostup.app.probe.WarpEndpoints
 import com.dostup.app.split.AppCatalog
@@ -83,6 +85,9 @@ sealed interface VpnStatus {
 
 data class Traffic(val rx: Long = 0, val tx: Long = 0)
 
+/** The route the game mode picked, measured with WARP handshakes (not against a game server). */
+data class GameReport(val endpoint: String, val pingMs: Long, val jitterMs: Long, val lossPercent: Int)
+
 class VpnController(private val context: Context, private val store: Store) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
@@ -103,6 +108,9 @@ class VpnController(private val context: Context, private val store: Store) {
     /** Where traffic currently leaves Cloudflare, from the last successful check. */
     private val _exit = MutableStateFlow<ExitInfo?>(null)
     val exit: StateFlow<ExitInfo?> = _exit.asStateFlow()
+
+    private val _gameReport = MutableStateFlow<GameReport?>(null)
+    val gameReport: StateFlow<GameReport?> = _gameReport.asStateFlow()
 
     private var connectJob: Job? = null
     private var monitorJob: Job? = null
@@ -183,6 +191,74 @@ class VpnController(private val context: Context, private val store: Store) {
             bringDown()
             _status.value = VpnStatus.Disconnected
         }
+    }
+
+    /**
+     * Game mode: takes the tunnel down (probes share its key), measures the fastest endpoints
+     * repeatedly, remembers the steadiest one as this network's best route and connects.
+     */
+    fun optimizeForGaming() {
+        // An imported config or a pinned endpoint leaves nothing to choose.
+        if (store.customConfig != null || store.settings.value.manualEndpoint != null) return connect()
+        val previous = connectJob
+        store.wantConnected = false
+        retryJob?.cancel()
+        networkCheckJob?.cancel()
+        connectJob = scope.launch {
+            previous?.cancelAndJoin()
+            try {
+                _gameReport.value = null
+                bringDown()
+                _status.value = VpnStatus.Working(text(R.string.game_scanning))
+                val best = measureBestRoute()
+                if (best == null) {
+                    _status.value = VpnStatus.Failed(text(R.string.err_no_server))
+                    return@launch
+                }
+                val (candidate, quality) = best
+                val quick = store.settings.value.quickConnect
+                val key = networks.awaitKey()
+                val book = store.routeBook(key, quick)
+                book.recordSuccess(candidate, true, System.currentTimeMillis())
+                store.saveRouteBook(key, quick, book)
+                _gameReport.value = GameReport(candidate.endpoint, quality.medianMs!!, quality.jitterMs, quality.lossPercent)
+                // Without the VPN permission only the connect button can ask for it.
+                if (VpnService.prepare(context) != null) {
+                    _status.value = VpnStatus.Disconnected
+                    return@launch
+                }
+                store.wantConnected = true
+                connectInternal()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: WarpApiException) {
+                _status.value = VpnStatus.Failed(text(R.string.err_register))
+            } catch (e: Exception) {
+                Log.w(TAG, "game optimization failed", e)
+                _status.value = VpnStatus.Failed(e.message ?: e.toString())
+            }
+        }
+    }
+
+    private suspend fun measureBestRoute(): Pair<Candidate, RouteQuality>? {
+        val settings = store.settings.value
+        val account = ensureAccount()
+        val protect = probeProtection()
+        val probe = HandshakeProbe(Key.fromBase64(account.privateKey).bytes, Key.fromBase64(account.peerPublicKey).bytes, protect)
+        val params = (settings.obfuscation ?: Obfuscation.QUIC).params(settings.quicSni)
+        val hits = EndpointScanner(probe, ::resolveOutsideTunnel)
+            .scan(WarpEndpoints.sample(GAME_SCAN_ENDPOINTS), listOf(params))
+            .take(GAME_FINALISTS)
+        // shortcut: handshake probes stand in for ping; measure inside the tunnel if Cloudflare
+        // rate-limiting ever shows up as false loss.
+        return hits.mapIndexed { index, hit ->
+            _status.value = VpnStatus.Working("${text(R.string.game_measuring)} ${index + 1}/${hits.size}")
+            val samples = List(GAME_SAMPLES) {
+                delay(GAME_SAMPLE_GAP_MS)
+                runCatching { probe.probe(resolveOutsideTunnel(hit.endpoint), hit.params, GAME_PROBE_TIMEOUT_MS) }.getOrNull()
+            }
+            Candidate(hit.endpoint, hit.params, hit.rttMs) to RouteQuality(samples)
+        }.filter { it.second.medianMs != null }.minByOrNull { it.second.score }
     }
 
     /** Re-applies settings (split tunnel, DNS, ...) by connecting again. */
@@ -1332,6 +1408,11 @@ class VpnController(private val context: Context, private val store: Store) {
         const val TRACE_TRIES = 2
         const val TRACE_RETRY_MS = 1_000L
         const val FAST_FAILURE_MS = 2_000L
+        const val GAME_SCAN_ENDPOINTS = 24
+        const val GAME_FINALISTS = 5
+        const val GAME_SAMPLES = 10
+        const val GAME_SAMPLE_GAP_MS = 300L
+        const val GAME_PROBE_TIMEOUT_MS = 1_500
         const val VPN_NETWORK_WAIT_MS = 3_000L
         const val ESTABLISH_TRIES = 5
         /** Multiplied by the try's number: 0.4, 0.8, 1.2 and 1.6 s. */
