@@ -192,6 +192,11 @@ class Store(context: Context) {
             .putLong("telegramProxiesAt", System.currentTimeMillis()).apply()
     }
 
+    /** Fork: game mode is on, so only the game goes through the tunnel until the user disconnects. */
+    var gameOnly: Boolean
+        get() = prefs.getBoolean("game_only", false)
+        set(value) = prefs.edit().putBoolean("game_only", value).apply()
+
     var wantConnected: Boolean
         get() = prefs.getBoolean("wantConnected", false)
         set(value) = prefs.edit().putBoolean("wantConnected", value).apply()

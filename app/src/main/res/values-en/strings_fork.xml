@@ -32,9 +32,11 @@
     <string name="update_allow_install">Allow ByeByeRKN to install apps, then tap the notice again</string>
     <string name="update_channel">Updates</string>
     <string name="update_ready">Update downloaded. Tap to install</string>
-    <string name="game_optimize">Game mode: find the best route</string>
+    <string name="game_optimize">Genshin Impact mode: find the best route</string>
     <string name="game_scanning">Looking for game routes…</string>
     <string name="game_measuring">Measuring route</string>
     <string name="game_result">To WARP: %1$d ms · jitter %2$d · loss %3$d%%</string>
     <string name="game_result_replaced">Measured %1$d ms, jitter %2$d, loss %3$d%%, but connected over another route</string>
+    <string name="game_active">Only Genshin Impact goes through the VPN</string>
+    <string name="game_missing">Genshin Impact is not installed</string>
 </resources>

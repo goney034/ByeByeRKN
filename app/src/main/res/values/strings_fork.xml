@@ -33,9 +33,11 @@
     <string name="update_allow_install">Разрешите ByeByeRKN устанавливать приложения и нажмите на плашку ещё раз</string>
     <string name="update_channel">Обновления</string>
     <string name="update_ready">Обновление скачано. Нажмите, чтобы установить</string>
-    <string name="game_optimize">Режим игры: подобрать маршрут</string>
+    <string name="game_optimize">Genshin Impact: подобрать маршрут</string>
     <string name="game_scanning">Поиск маршрутов для игры…</string>
     <string name="game_measuring">Измерение маршрута</string>
     <string name="game_result">До WARP: %1$d мс · джиттер %2$d · потери %3$d%%</string>
     <string name="game_result_replaced">Измерено %1$d мс, джиттер %2$d, потери %3$d%%, но подключён другой маршрут</string>
+    <string name="game_active">Через VPN идёт только Genshin Impact</string>
+    <string name="game_missing">Genshin Impact не установлен</string>
 </resources>

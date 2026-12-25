@@ -126,7 +126,7 @@ fun HomeScreen(
     val chips: @Composable ColumnScope.() -> Unit = {
         SplitChip(store, openApps)
         Spacer(Modifier.height(8.dp))
-        GameChip(vpn, status)
+        GameChip(vpn, store, status)
         newVersion?.let { version ->
             Spacer(Modifier.height(8.dp))
             UpdateChip(version, updates.releasesUrl, BuildConfig.RELEASES_REPO)
@@ -359,10 +359,12 @@ private fun HomeChip(icon: ImageVector, label: String, onClick: () -> Unit) {
 
 /** Fork: one tap measures routes and connects over the steadiest; the game list is the split chip. */
 @Composable
-private fun GameChip(vpn: VpnController, status: VpnStatus) {
+private fun GameChip(vpn: VpnController, store: Store, status: VpnStatus) {
     val report by vpn.gameReport.collectAsStateWithLifecycle()
-    val done = report?.takeIf { status !is VpnStatus.Working }
-    val label = if (done == null) {
+    val done = report?.takeIf { status !is VpnStatus.Working && store.gameOnly }
+    val label = if (done == null && status is VpnStatus.Connected && store.gameOnly) {
+        stringResource(R.string.game_active)
+    } else if (done == null) {
         stringResource(R.string.game_optimize)
     } else {
         // Connecting verifies the route and may settle on another one: say so instead of claiming it.

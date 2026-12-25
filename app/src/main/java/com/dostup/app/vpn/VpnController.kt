@@ -149,6 +149,7 @@ class VpnController(private val context: Context, private val store: Store) {
                     monitorJob?.cancel()
                     current = null
                     store.wantConnected = false
+                    store.gameOnly = false
                     _status.value = VpnStatus.Disconnected
                 }
             }
@@ -182,6 +183,7 @@ class VpnController(private val context: Context, private val store: Store) {
         if (_status.value == VpnStatus.Disconnecting) return
         _status.value = VpnStatus.Disconnecting
         store.wantConnected = false
+        store.gameOnly = false
         retryJob?.cancel()
         networkCheckJob?.cancel()
         retryDelayS = FIRST_RETRY_S
@@ -198,6 +200,11 @@ class VpnController(private val context: Context, private val store: Store) {
      * repeatedly, remembers the steadiest one as this network's best route and connects.
      */
     fun optimizeForGaming() {
+        if (AppCatalog.installedOnly(context, setOf(GAME_PACKAGE)).isEmpty()) {
+            _status.value = VpnStatus.Failed(text(R.string.game_missing))
+            return
+        }
+        store.gameOnly = true
         // An imported config or a pinned endpoint leaves nothing to choose.
         if (store.customConfig != null || store.settings.value.manualEndpoint != null) return connect()
         val previous = connectJob
@@ -1349,7 +1356,10 @@ class VpnController(private val context: Context, private val store: Store) {
         _traffic.value = Traffic()
     }
 
-    private fun splitRule(settings: Settings): SplitRule = when (settings.splitMode) {
+    // The app's own package stays in: its checks have to go through the tunnel.
+    private fun splitRule(settings: Settings): SplitRule = if (store.gameOnly) {
+        SplitRule(included = AppCatalog.installedOnly(context, setOf(GAME_PACKAGE, context.packageName)))
+    } else when (settings.splitMode) {
         SplitMode.ALL -> SplitRule()
         SplitMode.EXCLUDE -> SplitRule(excluded = AppCatalog.installedOnly(context, settings.excludedApps - context.packageName))
         SplitMode.INCLUDE -> SplitRule(included = AppCatalog.installedOnly(context, settings.includedApps + context.packageName))
@@ -1408,6 +1418,7 @@ class VpnController(private val context: Context, private val store: Store) {
         const val TRACE_TRIES = 2
         const val TRACE_RETRY_MS = 1_000L
         const val FAST_FAILURE_MS = 2_000L
+        const val GAME_PACKAGE = "com.miHoYo.GenshinImpact"
         const val GAME_SCAN_ENDPOINTS = 24
         const val GAME_FINALISTS = 5
         const val GAME_SAMPLES = 10
