@@ -38,6 +38,10 @@ android {
     }
 
     buildTypes {
+        // Fork: a test build installs beside the released app instead of replacing it.
+        debug {
+            applicationIdSuffix = ".test"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
