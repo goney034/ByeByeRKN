@@ -217,18 +217,15 @@ class VpnController(private val context: Context, private val store: Store) {
                 _gameReport.value = null
                 bringDown()
                 _status.value = VpnStatus.Working(text(R.string.game_scanning))
-                val best = measureBestRoute()
-                if (best == null) {
-                    _status.value = VpnStatus.Failed(text(R.string.err_no_server))
-                    return@launch
+                // Nothing measurable is not the end: the normal search below tries every disguise and MASQUE.
+                measureBestRoute()?.let { (candidate, quality) ->
+                    val quick = store.settings.value.quickConnect
+                    val key = networks.awaitKey()
+                    val book = store.routeBook(key, quick)
+                    book.recordSuccess(candidate, true, System.currentTimeMillis())
+                    store.saveRouteBook(key, quick, book)
+                    _gameReport.value = GameReport(candidate.endpoint, quality.medianMs!!, quality.jitterMs, quality.lossPercent)
                 }
-                val (candidate, quality) = best
-                val quick = store.settings.value.quickConnect
-                val key = networks.awaitKey()
-                val book = store.routeBook(key, quick)
-                book.recordSuccess(candidate, true, System.currentTimeMillis())
-                store.saveRouteBook(key, quick, book)
-                _gameReport.value = GameReport(candidate.endpoint, quality.medianMs!!, quality.jitterMs, quality.lossPercent)
                 // Without the VPN permission only the connect button can ask for it.
                 if (VpnService.prepare(context) != null) {
                     _status.value = VpnStatus.Disconnected
@@ -252,10 +249,14 @@ class VpnController(private val context: Context, private val store: Store) {
         val account = ensureAccount()
         val protect = probeProtection()
         val probe = HandshakeProbe(Key.fromBase64(account.privateKey).bytes, Key.fromBase64(account.peerPublicKey).bytes, protect)
-        val params = (settings.obfuscation ?: Obfuscation.QUIC).params(settings.quicSni)
-        val hits = EndpointScanner(probe, ::resolveOutsideTunnel)
-            .scan(WarpEndpoints.sample(GAME_SCAN_ENDPOINTS), listOf(params))
-            .take(GAME_FINALISTS)
+        val scanner = EndpointScanner(probe, ::resolveOutsideTunnel)
+        val endpoints = WarpEndpoints.sample(GAME_SCAN_ENDPOINTS)
+        // A network may block one disguise and pass another: take the first that gets any answer.
+        var hits = emptyList<EndpointScanner.Hit>()
+        for (mask in settings.obfuscation?.let(::listOf) ?: Obfuscation.entries) {
+            hits = scanner.scan(endpoints, listOf(mask.params(settings.quicSni))).take(GAME_FINALISTS)
+            if (hits.isNotEmpty()) break
+        }
         // shortcut: handshake probes stand in for ping; measure inside the tunnel if Cloudflare
         // rate-limiting ever shows up as false loss.
         return hits.mapIndexed { index, hit ->
