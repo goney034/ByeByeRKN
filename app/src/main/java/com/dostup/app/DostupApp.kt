@@ -47,6 +47,8 @@ class DostupApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        // The Xray VPN process needs none of the app's state, and must not start a second copy of it.
+        if (java.io.File("/proc/self/cmdline").readText().trimEnd('\u0000').endsWith(":xray")) return
         instance = this
         store = Store(this)
         updates = UpdateChecker(store, BuildConfig.RELEASES_REPO, BuildConfig.VERSION_NAME)

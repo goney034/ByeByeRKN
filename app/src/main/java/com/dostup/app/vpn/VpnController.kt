@@ -167,6 +167,8 @@ class VpnController(private val context: Context, private val store: Store) {
 
     fun connect() {
         if (connectJob?.isActive == true) return
+        // Tile, boot and auto-connect come through here too: the Xray tab's VPN gives way.
+        com.dostup.app.xray.XrayVpnService.stop(context)
         store.wantConnected = true
         retryJob?.cancel()
         connectJob = scope.launch { connectInternal() }

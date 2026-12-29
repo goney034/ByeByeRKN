@@ -20,6 +20,8 @@ android {
         applicationId = "com.dostup.app"
         minSdk = 26
         targetSdk = 36
+        // libmasque ships for ARM only; skipping x86 also keeps the Xray core from doubling the APK.
+        ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
         versionCode = 11
         versionName = "0.2.9"
         // The GitHub repository to look for new releases in, as owner/repo. Empty turns the check off.
@@ -78,6 +80,8 @@ kotlin {
 
 dependencies {
     implementation(project(":tunnel"))
+    // Xray core (LGPL-3.0), from its GitHub release (see settings.gradle.kts).
+    implementation("2dust:libv2ray:v26.12.22@aar")
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)

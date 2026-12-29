@@ -11,6 +11,12 @@ dependencyResolutionManagement {
     repositories {
         google()
         mavenCentral()
+        ivy {
+            url = uri("https://github.com/2dust/AndroidLibXrayLite/releases/download")
+            patternLayout { artifact("[revision]/[artifact].[ext]") }
+            metadataSources { artifact() }
+            content { includeModule("2dust", "libv2ray") }
+        }
     }
 }
 

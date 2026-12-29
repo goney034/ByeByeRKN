@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="xray_off">Disconnected</string>
+    <string name="xray_connecting">Connecting…</string>
+    <string name="xray_connected">Connected</string>
+    <string name="xray_no_reply">VPN is on, but the server does not answer</string>
+    <string name="xray_failed">Connection failed</string>
+    <string name="xray_connect">Connect</string>
+    <string name="xray_disconnect">Disconnect</string>
+    <string name="xray_paste">Paste</string>
+    <string name="xray_file">Open file</string>
+    <string name="xray_delete">Delete</string>
+    <string name="xray_empty">Copy a vless, vmess, trojan, ss or socks link, then tap Paste.</string>
+    <string name="xray_pick">Add and select a server first</string>
+    <string name="xray_added">Added: %1$d</string>
+    <string name="xray_nothing">No new supported server found</string>
+    <string name="xray_read_failed">The file could not be read</string>
+    <string name="xray_encrypted">Encrypted NPV files are not supported</string>
+</resources>

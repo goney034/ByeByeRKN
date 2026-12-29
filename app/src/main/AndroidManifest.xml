@@ -100,6 +100,21 @@
                 android:value="watches which app is open to connect the VPN for chosen apps" />
         </service>
 
+        <!-- Low priority: the system's "Always-on VPN" must keep picking the WARP service. -->
+        <service
+            android:name=".xray.XrayVpnService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse"
+            android:permission="android.permission.BIND_VPN_SERVICE"
+            android:process=":xray">
+            <intent-filter android:priority="-1">
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="VPN to the user's own Xray server" />
+        </service>
+
         <receiver
             android:name=".vpn.BootReceiver"
             android:exported="false">

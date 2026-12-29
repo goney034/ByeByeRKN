@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="xray_off">قطع</string>
+    <string name="xray_connecting">در حال اتصال…</string>
+    <string name="xray_connected">وصل شد</string>
+    <string name="xray_no_reply">VPN روشنه ولی سرور جواب نمی‌ده</string>
+    <string name="xray_failed">اتصال ناموفق بود</string>
+    <string name="xray_connect">اتصال</string>
+    <string name="xray_disconnect">قطع اتصال</string>
+    <string name="xray_paste">چسباندن</string>
+    <string name="xray_file">باز کردن فایل</string>
+    <string name="xray_delete">حذف</string>
+    <string name="xray_empty">یه لینک vless، vmess، trojan، ss یا socks کپی کن و «چسباندن» رو بزن.</string>
+    <string name="xray_pick">اول یه سرور اضافه و انتخاب کن</string>
+    <string name="xray_added">%1$d سرور اضافه شد</string>
+    <string name="xray_nothing">سرور جدیدِ پشتیبانی‌شده‌ای پیدا نشد</string>
+    <string name="xray_read_failed">فایل خونده نشد</string>
+    <string name="xray_encrypted">فایل‌های رمزنگاری‌شده NPV پشتیبانی نمی‌شن</string>
+</resources>

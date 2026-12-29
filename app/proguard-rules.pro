@@ -5,3 +5,7 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.conscrypt.**
 -dontwarn org.openjsse.**
+
+# Xray core: called through JNI by name.
+-keep class go.** { *; }
+-keep class libv2ray.** { *; }

@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.List
 import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -145,6 +146,7 @@ private fun DostupRoot(app: DostupApp, connectRequested: Boolean, onConnectHandl
                 NavItem(tab == 0, { tab = 0 }, Icons.Outlined.Home, stringResource(R.string.nav_home))
                 NavItem(tab == 1, { tab = 1 }, Icons.AutoMirrored.Outlined.List, stringResource(R.string.nav_apps))
                 NavItem(tab == 2, { tab = 2 }, Icons.Outlined.Settings, stringResource(R.string.nav_settings))
+                NavItem(tab == 3, { tab = 3 }, Icons.Outlined.Lock, "Xray")
             }
         },
     ) { padding ->
@@ -155,6 +157,7 @@ private fun DostupRoot(app: DostupApp, connectRequested: Boolean, onConnectHandl
                 0 -> HomeScreen(app.vpn, app.store, app.updates, requestConnect, openApps = { tab = 1 },
                     openSettings = { tab = 2 }, openUpdate = { showUpdate = true })
                 1 -> AppsScreen(app.vpn, app.store)
+                3 -> XrayScreen(app.vpn)
                 else -> SettingsScreen(app.vpn, app.store, app.updates, requestConnect) { showUpdate = true }
             }
         }
