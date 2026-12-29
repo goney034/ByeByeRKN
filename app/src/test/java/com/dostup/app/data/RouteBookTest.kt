@@ -2,6 +2,7 @@ package com.dostup.app.data
 
 import com.dostup.app.awg.Obfuscation
 import com.dostup.app.masque.MasqueRoute
+import com.dostup.app.masque.MasqueTarget
 import com.dostup.app.probe.WarpEndpoints
 import com.dostup.app.vpn.ExitInfo
 import org.junit.Assert.assertEquals
@@ -18,17 +19,17 @@ class RouteBookTest {
     @Test
     fun goodRoutesComeFirst() {
         val book = RouteBook()
-        book.recordSuccess(route("8.35.211.9:891"), good = false, now)
-        book.recordSuccess(route("162.159.192.8:891"), good = true, now - 1000)
+        book.recordSuccess(route("8.35.211.9:891"), RouteCheck.RUSSIAN_EXIT, now)
+        book.recordSuccess(route("162.159.192.8:891"), RouteCheck.PASSED, now - 1000)
         assertEquals("162.159.192.8:891", book.known(now).first().endpoint)
     }
 
     @Test
     fun goodRoutesAreRetriedWhileDegradedOnesOnlyServeAsFallback() {
         val book = RouteBook()
-        book.recordSuccess(route("8.35.211.9:891"), good = false, now)
-        book.recordSuccess(route("8.47.69.8:1010"), good = false, now - 1000)
-        book.recordSuccess(route("162.159.192.8:891"), good = true, now - 2000)
+        book.recordSuccess(route("8.35.211.9:891"), RouteCheck.RUSSIAN_EXIT, now)
+        book.recordSuccess(route("8.47.69.8:1010"), RouteCheck.RUSSIAN_EXIT, now - 1000)
+        book.recordSuccess(route("162.159.192.8:891"), RouteCheck.PASSED, now - 2000)
         assertEquals(listOf("162.159.192.8:891"), book.knownGood(now).map { it.endpoint })
         assertEquals("8.35.211.9:891", book.knownFallback(now)?.endpoint)
     }
@@ -37,7 +38,7 @@ class RouteBookTest {
     fun repeatedFailuresForgetARoute() {
         val book = RouteBook()
         val r = route("162.159.192.8:891")
-        book.recordSuccess(r, good = true, now)
+        book.recordSuccess(r, RouteCheck.PASSED, now)
         repeat(RouteBook.MAX_FAILURES - 1) { book.recordFailure(r) }
         assertEquals(1, book.known(now).size)
         book.recordFailure(r)
@@ -47,14 +48,14 @@ class RouteBookTest {
     @Test
     fun oldRoutesExpire() {
         val book = RouteBook()
-        book.recordSuccess(route("162.159.192.8:891"), good = true, now)
+        book.recordSuccess(route("162.159.192.8:891"), RouteCheck.PASSED, now)
         assertTrue(book.known(now + RouteBook.ROUTE_TTL_MS).isEmpty())
     }
 
     @Test
     fun badFamilyLastAndExpiresSoRoutingChangesAreNoticed() {
         val book = RouteBook()
-        book.recordSuccess(route("8.35.211.9:891"), good = false, now)
+        book.recordSuccess(route("8.35.211.9:891"), RouteCheck.RUSSIAN_EXIT, now)
         val hits = listOf(route("8.35.211.2:500"), route("162.159.192.8:891"))
         assertEquals("162.159.192.8:891", book.attemptOrder(hits, now).first().endpoint)
         assertTrue(book.isBadFamily("8.35.211.77:1", now))
@@ -65,8 +66,8 @@ class RouteBookTest {
     @Test
     fun aGoodResultClearsTheFamilysBadMark() {
         val book = RouteBook()
-        book.recordSuccess(route("8.35.211.9:891"), good = false, now)
-        book.recordSuccess(route("8.35.211.2:500"), good = true, now)
+        book.recordSuccess(route("8.35.211.9:891"), RouteCheck.RUSSIAN_EXIT, now)
+        book.recordSuccess(route("8.35.211.2:500"), RouteCheck.PASSED, now)
         assertFalse(book.isBadFamily("8.35.211.9:891", now))
     }
 
@@ -79,7 +80,7 @@ class RouteBookTest {
     @Test
     fun ipv6IsTriedAfterIpv4ButBeforeKnownBadFamilies() {
         val book = RouteBook()
-        book.recordSuccess(route("8.35.211.9:891"), good = false, now)
+        book.recordSuccess(route("8.35.211.9:891"), RouteCheck.RUSSIAN_EXIT, now)
         val hits = listOf(route("[2606:4700:d0::a29f:c009]:7103"), route("8.35.211.2:500"), route("162.159.192.8:891"))
         assertEquals(
             listOf("162.159.192.8:891", "[2606:4700:d0::a29f:c009]:7103", "8.35.211.2:500"),
@@ -90,15 +91,15 @@ class RouteBookTest {
     @Test
     fun keepsOnlyTheBestRoutes() {
         val book = RouteBook()
-        repeat(RouteBook.MAX_ROUTES + 3) { book.recordSuccess(route("162.159.192.${it + 1}:891"), good = true, now + it) }
+        repeat(RouteBook.MAX_ROUTES + 3) { book.recordSuccess(route("162.159.192.${it + 1}:891"), RouteCheck.PASSED, now + it) }
         assertEquals(RouteBook.MAX_ROUTES, book.known(now + 100).size)
     }
 
     @Test
     fun survivesJsonRoundTrip() {
         val book = RouteBook()
-        book.recordSuccess(route("162.159.192.8:891", Obfuscation.QUIC).withMtu(1200), good = true, now)
-        book.recordSuccess(route("8.35.211.9:891"), good = false, now)
+        book.recordSuccess(route("162.159.192.8:891", Obfuscation.QUIC).withMtu(1200), RouteCheck.PASSED, now)
+        book.recordSuccess(route("8.35.211.9:891"), RouteCheck.RUSSIAN_EXIT, now)
         val restored = RouteBook.fromJson(book.toJson())
         assertEquals(1200, restored.known(now).first().mtu)
         assertEquals(Obfuscation.QUIC, restored.known(now).first().params.obfuscation)
@@ -108,7 +109,7 @@ class RouteBookTest {
     @Test
     fun masqueThatWorkedIsRememberedAndSurvivesJson() {
         val book = RouteBook()
-        book.recordMasqueSuccess(MasqueRoute.HTTP2, good = true, now)
+        book.recordMasqueSuccess(MasqueRoute.HTTP2, RouteCheck.PASSED, now)
         val restored = RouteBook.fromJson(book.toJson())
         assertEquals(MasqueRoute.HTTP2, restored.knownMasque(now))
         assertEquals(null, restored.knownMasque(now + RouteBook.ROUTE_TTL_MS))
@@ -117,14 +118,14 @@ class RouteBookTest {
     @Test
     fun degradedMasqueIsNotTriedFirst() {
         val book = RouteBook()
-        book.recordMasqueSuccess(MasqueRoute.HTTP3, good = false, now)
+        book.recordMasqueSuccess(MasqueRoute.HTTP3, RouteCheck.RUSSIAN_EXIT, now)
         assertEquals(null, book.knownMasque(now))
     }
 
     @Test
     fun masqueIsForgottenAfterRepeatedFailures() {
         val book = RouteBook()
-        book.recordMasqueSuccess(MasqueRoute.HTTP3, good = true, now)
+        book.recordMasqueSuccess(MasqueRoute.HTTP3, RouteCheck.PASSED, now)
         repeat(RouteBook.MAX_FAILURES) { book.recordMasqueFailure(MasqueRoute.HTTP3) }
         assertEquals(null, book.knownMasque(now))
     }
@@ -135,7 +136,7 @@ class RouteBookTest {
         book.recordMasqueUnreachable(now)
         assertTrue(RouteBook.fromJson(book.toJson()).isMasqueFailing(now + 1000))
         assertFalse(book.isMasqueFailing(now + RouteBook.BAD_FAMILY_TTL_MS))
-        book.recordMasqueSuccess(MasqueRoute.HTTP3, good = false, now)
+        book.recordMasqueSuccess(MasqueRoute.HTTP3, RouteCheck.RUSSIAN_EXIT, now)
         assertFalse(book.isMasqueFailing(now))
     }
 
@@ -150,10 +151,10 @@ class RouteBookTest {
     @Test
     fun retiredPresetsDoNotDiscardOtherSavedRoutes() {
         val book = RouteBook()
-        book.recordSuccess(route("192.0.2.1:500", Obfuscation.SIP), true, now)
-        book.recordSuccess(route("192.0.2.2:500", Obfuscation.DNS), true, now)
-        book.recordSuccess(route("192.0.2.3:500"), true, now)
-        book.recordMasqueSuccess(MasqueRoute.HTTP2, true, now)
+        book.recordSuccess(route("192.0.2.1:500", Obfuscation.SIP), RouteCheck.PASSED, now)
+        book.recordSuccess(route("192.0.2.2:500", Obfuscation.DNS), RouteCheck.PASSED, now)
+        book.recordSuccess(route("192.0.2.3:500"), RouteCheck.PASSED, now)
+        book.recordMasqueSuccess(MasqueRoute.HTTP2, RouteCheck.PASSED, now)
         val old = book.toJson().replace("SIP", "LIGHT").replace("DNS", "NONE")
         val restored = RouteBook.fromJson(old)
         assertEquals(listOf("192.0.2.3:500"), restored.knownGood(now).map { it.endpoint })
@@ -164,13 +165,13 @@ class RouteBookTest {
     fun quickSearchCanReuseVerifiedFallbacksWithoutChangingStandardQuality() {
         val standard = RouteBook()
         val awg = route("192.0.2.10:500")
-        standard.recordSuccess(awg, false, now)
-        standard.recordMasqueSuccess(MasqueRoute.HTTP2, false, now + 1)
+        standard.recordSuccess(awg, RouteCheck.RUSSIAN_EXIT, now)
+        standard.recordMasqueSuccess(MasqueRoute.HTTP2, RouteCheck.RUSSIAN_EXIT, now + 1)
         val quick = standard.forQuickConnect()
         assertEquals(listOf(awg), quick.knownGood(now + 2))
         assertFalse(quick.isBadFamily(awg.endpoint, now + 2))
         assertTrue(quick.preferMasque(now + 2))
-        quick.recordSuccess(awg, true, now + 3)
+        quick.recordSuccess(awg, RouteCheck.PASSED, now + 3)
         assertFalse(quick.preferMasque(now + 4))
         assertTrue(standard.knownGood(now + 4).isEmpty())
         assertTrue(standard.isBadFamily(awg.endpoint, now + 4))
@@ -193,6 +194,61 @@ class RouteBookTest {
     fun scanSampleCoversEveryFamily() {
         val families = WarpEndpoints.sample(32).map(WarpEndpoints::familyOf).toSet()
         assertTrue(families.containsAll(WarpEndpoints.prefixes))
+    }
+
+    @Test
+    fun temporaryChecksKeepTheFamilyAvailableAndRetryOnlyLater() {
+        for (check in listOf(RouteCheck.NETWORK_PENDING, RouteCheck.TELEGRAM_UNREACHABLE, RouteCheck.UNKNOWN_REGION)) {
+            val book = RouteBook()
+            val awg = route("162.159.192.8:891")
+            book.recordSuccess(awg, check, now)
+            book.recordMasqueSuccess(MasqueRoute.HTTP2, check, now)
+            val saved = RouteBook.fromJson(book.toJson())
+            assertFalse(saved.isBadFamily("162.159.192.9:500", now))
+            assertEquals(awg.endpoint, saved.knownFallback(now)?.endpoint)
+            assertTrue(saved.knownGood(now + 119_999).isEmpty())
+            assertEquals(null, saved.knownMasque(now + 119_999))
+            assertEquals(awg.endpoint, saved.knownGood(now + 120_000).single().endpoint)
+            assertEquals(MasqueRoute.HTTP2, saved.knownMasque(now + 120_000))
+        }
+    }
+
+    @Test
+    fun savedMasqueTargetIsScopedToTheRouteAndExpires() {
+        val book = RouteBook()
+        val target = MasqueTarget(MasqueRoute.HTTP2, "192.0.2.3:443", "example.org")
+        book.recordMasqueSuccess(target.route, RouteCheck.PASSED, now, target)
+        val saved = RouteBook.fromJson(book.toJson())
+        assertEquals(target, saved.savedTarget(now))
+        assertEquals(target, saved.forQuickConnect().savedTarget(now))
+        assertEquals(null, saved.savedTarget(now + RouteBook.ROUTE_TTL_MS))
+        saved.recordMasqueFailure(MasqueRoute.HTTP3)
+        assertEquals(target, saved.savedTarget(now))
+        saved.recordMasqueFailure(target.route)
+        assertEquals(null, saved.savedTarget(now))
+    }
+
+    @Test
+    fun automaticMasqueSettingsRespectManualNamesAndRegistrationChanges() {
+        val target = MasqueTarget(MasqueRoute.HTTP2, "192.0.2.3:443", "example.org")
+        fun select(
+            route: MasqueRoute = target.route, endpoint: String = target.endpoint, manual: String = "",
+            catalog: List<String> = listOf(target.sni),
+        ) = MasqueTarget.select(route, endpoint, manual, target, catalog) { "new.example.org" }
+        assertEquals(target, select())
+        assertEquals("manual.example.org", select(manual = "manual.example.org").sni)
+        assertEquals("new.example.org", select(endpoint = "192.0.2.4:443").sni)
+        assertEquals("new.example.org", select(route = MasqueRoute.HTTP3).sni)
+        assertEquals("new.example.org", select(catalog = emptyList()).sni)
+        assertEquals("", select(route = MasqueRoute.HTTP3_PLAIN).sni)
+    }
+
+    @Test
+    fun version023MasqueBooksStillProvideTheMethod() {
+        val old = """{"routes":[],"bad":{},"masque":{"route":"HTTP2","good":true,"okAt":$now,"failures":0}}"""
+        val book = RouteBook.fromJson(old)
+        assertEquals(MasqueRoute.HTTP2, book.knownMasque(now))
+        assertEquals(null, book.savedTarget(now))
     }
 
     @Test

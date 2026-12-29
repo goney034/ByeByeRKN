@@ -16,6 +16,7 @@ data class ExitInfo(val colo: String, val country: String, val ip: String, val w
      * Telegram over IPv4 dies on such routes. Measured by [colo], not [country]: Cloudflare
      * reports loc=RU for Russian users even when the exit is in Helsinki.
      */
+    val hasRegion: Boolean get() = colo.length == 3 && colo.all { it in 'A'..'Z' }
     val inRussia: Boolean get() = colo in RUSSIAN_COLOS
 
     class City(val en: String, val ru: String)
@@ -25,7 +26,8 @@ data class ExitInfo(val colo: String, val country: String, val ip: String, val w
             val fields = body.lineSequence()
                 .mapNotNull { line -> line.split('=', limit = 2).takeIf { it.size == 2 }?.let { it[0] to it[1].trim() } }
                 .toMap()
-            val colo = fields["colo"] ?: return null
+            if ("colo" !in fields && "warp" !in fields) return null
+            val colo = fields["colo"].orEmpty()
             return ExitInfo(
                 colo = colo,
                 country = fields["loc"].orEmpty(),

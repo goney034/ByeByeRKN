@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.util.Log
 import com.dostup.app.data.Store
+import com.dostup.app.share.Hotspot
 import com.dostup.app.share.ShareProxy
 import com.dostup.app.share.TetherInterfaces
 import com.dostup.app.update.CatalogUpdater
@@ -38,6 +39,8 @@ class DostupApp : Application() {
         private set
     lateinit var share: ShareProxy
         private set
+    val hotspot by lazy { Hotspot(this) }
+    val shareFailed = MutableStateFlow(false)
 
     /** Debug builds only: a screen orientation forced from adb, to check the wide layout. */
     val debugOrientation = MutableStateFlow<Int?>(null)
@@ -57,16 +60,32 @@ class DostupApp : Application() {
         com.dostup.app.autoapp.AutoApps.sync(this)
         // Started by the system's "Always-on VPN" setting.
         GoBackend.setAlwaysOnCallback { vpn.connect() }
-        share = ShareProxy(acceptOn = { address -> address in TetherInterfaces.addresses(this) })
+        share = ShareProxy(
+            acceptOn = { address -> address in TetherInterfaces.addresses(this) },
+            connect = { host, port -> TetherInterfaces.connectViaVpn(this, host, port) },
+        )
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         // Sharing only while the tunnel is up: without it the proxy would send traffic around the VPN.
         scope.launch {
             combine(vpn.status, store.settings) { status, settings -> settings.shareVpn && status is VpnStatus.Connected }
                 .distinctUntilChanged()
                 .collect { on ->
-                    runCatching { if (on) share.start() else share.stop() }
+                    shareFailed.value = runCatching { if (on) share.start() else share.stop() }
                         .onFailure { Log.w("Dostup/Share", "cannot ${if (on) "start" else "stop"} sharing", it) }
+                        .isFailure
                 }
+        }
+        scope.launch(Dispatchers.Main.immediate) {
+            vpn.status.collect { status ->
+                if (status == VpnStatus.Disconnecting || status == VpnStatus.Disconnected ||
+                    (status is VpnStatus.Failed && !store.wantConnected)
+                ) {
+                    if (hotspot.state.value is Hotspot.State.Active || hotspot.state.value == Hotspot.State.Starting) {
+                        store.updateSettings { it.copy(shareVpn = false) }
+                    }
+                    hotspot.stop()
+                }
+            }
         }
         scope.launch {
             // Only the kind of status changes the text, not every step of a search.

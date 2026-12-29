@@ -9,3 +9,19 @@ enum class MasqueRoute(val title: String, val http2: Boolean, val disguisedSni: 
     /** As the official client shows itself, in case Cloudflare stops accepting other names. */
     HTTP3_PLAIN("HTTP/3", http2 = false, disguisedSni = false),
 }
+
+/** Only automatic names from the current catalog are eligible for reuse. */
+data class MasqueTarget(val route: MasqueRoute, val endpoint: String, val sni: String) {
+    companion object {
+        fun select(
+            route: MasqueRoute, endpoint: String, manualSni: String, saved: MasqueTarget?,
+            catalog: List<String>, randomSni: () -> String,
+        ): MasqueTarget {
+            if (!route.disguisedSni) return MasqueTarget(route, endpoint, "")
+            if (manualSni.isNotBlank()) return MasqueTarget(route, endpoint, manualSni)
+            // A new registration may have a different endpoint and key.
+            if (saved != null && saved.route == route && saved.endpoint == endpoint && saved.sni in catalog) return saved
+            return MasqueTarget(route, endpoint, randomSni())
+        }
+    }
+}

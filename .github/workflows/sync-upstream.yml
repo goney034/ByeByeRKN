@@ -5,8 +5,7 @@ name: Sync with upstream
 #   2. copies strings that upstream added but values-fa does not have yet into values-fa in English,
 #      so a Persian phone shows English for them instead of Russian, and opens an issue listing them,
 #   3. builds the app once as a check; nothing is pushed if the build fails,
-#   4. pushes to main, and
-#   5. when upstream raised versionName, starts the Release workflow for the matching tag.
+#   4. pushes to main. It never publishes a release: the owner is asked first.
 # Runs every day and can be started by hand from the Actions tab.
 on:
   schedule:
@@ -118,17 +117,4 @@ jobs:
               sed 's/^/- `/; s/$/`/' "$RUNNER_TEMP/missing.txt"
             } > "$RUNNER_TEMP/issue.md"
             gh issue create --title "Translate $n new strings to Persian" --body-file "$RUNNER_TEMP/issue.md"
-          fi
-
-      - name: Start a release if upstream has a new version
-        if: steps.fetch.outputs.new != '0'
-        run: |
-          version=$(sed -n 's/.*versionName *= *"\([^"]*\)".*/\1/p' app/build.gradle.kts | head -n 1)
-          tag="v${version}"
-          echo "App version: $version"
-          if gh release view "$tag" > /dev/null 2>&1; then
-            echo "Release $tag already exists, not starting another one."
-          else
-            gh workflow run release.yml --ref main -f tag="$tag"
-            echo "Started the Release workflow for $tag."
           fi

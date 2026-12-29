@@ -7,6 +7,7 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.StringRes
 import com.dostup.app.AppLocale
@@ -16,10 +17,12 @@ import com.dostup.app.awg.QuicMask
 import com.dostup.app.awg.SplitRule
 import com.dostup.app.awg.WarpConfig
 import com.dostup.app.data.Candidate
+import com.dostup.app.data.RouteCheck
 import com.dostup.app.data.Settings
 import com.dostup.app.data.SplitMode
 import com.dostup.app.data.Store
 import com.dostup.app.masque.MasqueRoute
+import com.dostup.app.masque.MasqueTarget
 import com.dostup.app.masque.MasqueTunnel
 import com.dostup.app.probe.EndpointScanner
 import com.dostup.app.probe.HandshakeProbe
@@ -42,6 +45,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -69,19 +74,16 @@ sealed interface VpnStatus {
     data class Connected(
         val endpoint: String,
         val obfuscation: Obfuscation?,
-        val rttMs: Long?,
         val since: Long,
         /** False when the handshake worked but the traffic check through WARP did not. */
         val verified: Boolean,
-        /** True when traffic flows but nothing better was found: it exits in Russia or Telegram doesn't answer. */
-        val degraded: Boolean = false,
+        val check: RouteCheck? = null,
         /** Set when the connection is MASQUE rather than AmneziaWG. */
         val masque: MasqueRoute? = null,
+        val reserve: Boolean = false,
     ) : VpnStatus
     data class Failed(val message: String) : VpnStatus
 }
-
-data class Traffic(val rx: Long = 0, val tx: Long = 0)
 
 class VpnController(private val context: Context, private val store: Store) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -121,7 +123,7 @@ class VpnController(private val context: Context, private val store: Store) {
     /** The child process owns the VPN interface for MASQUE or AWG with the Telegram adapter. */
     @Volatile private var masqueUp = false
     /** The route the MASQUE core runs, connected or not. */
-    private var runningMasque: MasqueRoute? = null
+    private var runningMasque: MasqueTarget? = null
     private var lastAutoSearchAt = 0L
     private val stallDetector = StallDetector()
     private val networks = NetworkWatcher(context, ::onNetworkChanged)
@@ -224,11 +226,11 @@ class VpnController(private val context: Context, private val store: Store) {
                     return@launch
                 }
                 _status.value = VpnStatus.Working(text(R.string.st_connecting_masque, route.title))
-                val outcome = tryMasque(account, route, settings, splitRule(settings), endpoint)
-                val good = outcome == Outcome.OK && (settings.quickConnect || routeIsGood())
-                Log.i(TAG, "debug masque $route ${endpoint ?: account.endpointV4}: $outcome exit=${_exit.value?.colo} good=$good ($lastStages)")
+                val target = masqueTarget(account, route, settings, endpoint = endpoint)
+                val outcome = tryMasque(account, target, settings, splitRule(settings))
+                Log.i(TAG, "debug masque $route ${endpoint ?: account.endpointV4}: $outcome exit=${_exit.value?.colo} ($lastStages)")
                 if (outcome == Outcome.OK) {
-                    onConnectedMasque(account, route, degraded = !good, quick = settings.quickConnect)
+                    onConnectedMasque(target, checkRoute(settings.quickConnect))
                 } else {
                     bringDown()
                     _status.value = VpnStatus.Failed("MASQUE ($route): $outcome, ${masque.lastError ?: "no error"}")
@@ -390,15 +392,17 @@ class VpnController(private val context: Context, private val store: Store) {
         private fun saveBook() = store.saveRouteBook(networkKey, quick, book)
         /** Works with caveats, checked during this search. */
         private var degraded: Candidate? = null
+        private var degradedCheck = RouteCheck.RUSSIAN_EXIT
         /** Worked with caveats some time ago: enough to stop trying known bad families for now. */
         private val fallback = book.knownFallback(now())?.takeIf { it.matches(settings) && !it.sameRoute(failed) }
         /** Answered a probe but left out because their family is known to be bad. */
         private val skipped = mutableListOf<Candidate>()
         private var handshakeOnly: Candidate? = null
+        private var masqueHandshakeOnly: MasqueTarget? = null
         private var onTunnel: Candidate? = null
         private var mtuRetriesLeft = MTU_RETRY_CANDIDATES
         /** A MASQUE route that carried traffic but exited badly, checked during this search. */
-        private var masqueDegraded: MasqueRoute? = null
+        private var masqueDegraded: Pair<MasqueTarget, RouteCheck>? = null
         private val triedMasque = mutableSetOf<MasqueRoute>()
 
         private fun now() = System.currentTimeMillis()
@@ -506,7 +510,9 @@ class VpnController(private val context: Context, private val store: Store) {
                 }
             }
 
-            return !quick && settle()
+            if (!quick && settle()) return true
+            // Both modes have exhausted the normal search, including verified regional fallbacks.
+            return lastResort()
         }
 
         private fun EndpointScanner.Hit.matches(route: Candidate?) =
@@ -528,10 +534,14 @@ class VpnController(private val context: Context, private val store: Store) {
             }
             _status.value = VpnStatus.Working(text(R.string.st_connecting_masque, route.title))
             onTunnel = null
-            val outcome = tryMasque(account, route, settings, split)
+            val target = masqueTarget(account, route, settings, book.savedTarget(now()))
+            val outcome = tryMasque(account, target, settings, split)
             val label = "masque $route"
             when (outcome) {
                 Outcome.NO_HANDSHAKE, Outcome.HANDSHAKE_ONLY -> {
+                    if (outcome == Outcome.HANDSHAKE_ONLY && masqueHandshakeOnly == null) {
+                        masqueHandshakeOnly = target
+                    }
                     Log.i(TAG, "$label: ${if (outcome == Outcome.NO_HANDSHAKE) "no connection" else "connected but no traffic"} ($lastStages)")
                     book.recordMasqueFailure(route)
                     saveBook()
@@ -539,15 +549,15 @@ class VpnController(private val context: Context, private val store: Store) {
                 }
                 Outcome.OK -> {
                     val checkStarted = now()
-                    val good = quick || routeIsGood()
-                    Log.i(TAG, "$label: exit=${_exit.value?.colo} good=$good ($lastStages, check ${now() - checkStarted} ms)")
-                    book.recordMasqueSuccess(route, good, now())
+                    val check = checkRoute(quick)
+                    Log.i(TAG, "$label: exit=${_exit.value?.colo} check=$check ($lastStages, check ${now() - checkStarted} ms)")
+                    book.recordMasqueSuccess(route, check, now(), target)
                     saveBook()
-                    if (good) {
-                        onConnectedMasque(account, route, degraded = false, quick = quick)
+                    if (check.accepted) {
+                        onConnectedMasque(target, check)
                         return Quality.GOOD
                     }
-                    if (masqueDegraded == null) masqueDegraded = route
+                    if (masqueDegraded == null) masqueDegraded = target to check
                     return Quality.DEGRADED
                 }
             }
@@ -557,36 +567,56 @@ class VpnController(private val context: Context, private val store: Store) {
         private suspend fun settle(): Boolean {
             for (route in listOfNotNull(degraded, fallback) + skipped) {
                 if (onTunnel === route && tunnelCarries) {
-                    onConnected(route, verified = true, degraded = true)
+                    onConnected(route, verified = true, check = degradedCheck)
                     return true
                 }
                 if (tryConfig(render(route, route.mtu), verify = true) == Outcome.OK) {
                     // Routing changes, so a route remembered as bad may have become good.
-                    val good = routeIsGood()
-                    book.recordSuccess(route, good, now())
+                    val check = checkRoute()
+                    book.recordSuccess(route, check, now())
                     saveBook()
-                    onConnected(route, verified = true, degraded = !good)
+                    onConnected(route, verified = true, check = check)
                     return true
                 }
             }
-            masqueDegraded?.let { route ->
+            masqueDegraded?.let { (target, previousCheck) ->
                 val account = store.masqueAccount ?: return@let
-                if (masqueUp && runningMasque == route && tunnelCarries) {
-                    onConnectedMasque(account, route, degraded = true)
+                if (masqueUp && runningMasque == target && tunnelCarries) {
+                    onConnectedMasque(target, previousCheck)
                     return true
                 }
-                if (tryMasque(account, route, settings, split) == Outcome.OK) {
-                    onConnectedMasque(account, route, degraded = !routeIsGood())
-                    return true
-                }
-            }
-            handshakeOnly?.let { route ->
-                if (tryConfig(render(route, route.mtu), verify = false) == Outcome.OK) {
-                    onConnected(route, verified = false, degraded = true)
+                if (tryMasque(account, target, settings, split) == Outcome.OK) {
+                    val check = checkRoute()
+                    book.recordMasqueSuccess(target.route, check, now(), target)
+                    saveBook()
+                    onConnectedMasque(target, check)
                     return true
                 }
             }
             return false
+        }
+
+        private suspend fun lastResort(): Boolean {
+            if (handshakeOnly == null && masqueHandshakeOnly == null) return false
+            _status.value = VpnStatus.Working(text(R.string.st_reserve_check))
+            handshakeOnly?.let { route ->
+                if (tryConfig(render(route, route.mtu), verify = false) == Outcome.OK) {
+                    val result = checkReserve()
+                    if (result != ReserveProbe.Result.Failed) {
+                        onConnected(route, verified = result is ReserveProbe.Result.Warp, check = null, reserve = true)
+                        return true
+                    }
+                }
+            }
+            val target = masqueHandshakeOnly ?: return false
+            val device = store.masqueAccount ?: return false
+            if (tryMasque(device, target, settings, split, verify = false) != Outcome.OK) return false
+            val result = checkReserve()
+            if (result == ReserveProbe.Result.Failed) return false
+            book.clearMasqueUnreachable()
+            saveBook()
+            onConnectedMasque(target, null, verified = result is ReserveProbe.Result.Warp, reserve = true)
+            return true
         }
 
         private fun render(candidate: Candidate, mtu: Int) =
@@ -615,15 +645,18 @@ class VpnController(private val context: Context, private val store: Store) {
                     Outcome.OK -> {
                         sawHandshake = true
                         val checkStarted = now()
-                        val good = quick || routeIsGood()
-                        Log.i(TAG, "$label: exit=${_exit.value?.colo} good=$good ($lastStages, check ${now() - checkStarted} ms)")
-                        book.recordSuccess(route, good, now())
+                        val check = checkRoute(quick)
+                        Log.i(TAG, "$label: exit=${_exit.value?.colo} check=$check ($lastStages, check ${now() - checkStarted} ms)")
+                        book.recordSuccess(route, check, now())
                         saveBook()
-                        if (good) {
-                            onConnected(route, verified = true, degraded = false, quick = quick)
+                        if (check.accepted) {
+                            onConnected(route, verified = true, check = check)
                             return Quality.GOOD
                         }
-                        if (degraded == null) degraded = route
+                        if (degraded == null || (degradedCheck == RouteCheck.RUSSIAN_EXIT && check.temporary)) {
+                            degraded = route
+                            degradedCheck = check
+                        }
                         return Quality.DEGRADED
                     }
                 }
@@ -647,18 +680,24 @@ class VpnController(private val context: Context, private val store: Store) {
      * reconnect, where one failed check sent the search through eight other routes and back to
      * this one, which was fine by then.
      */
-    private suspend fun routeIsGood(): Boolean {
-        val exit = _exit.value ?: return false
-        if (exit.inRussia) return false
+    private suspend fun checkRoute(quick: Boolean = false): RouteCheck {
+        if (quick) return RouteCheck.QUICK
+        var exit = _exit.value
+        if (exit == null || !exit.hasRegion) {
+            // The tunnel already passed WARP. One missing region must not invalidate it.
+            exit = currentExit()?.takeIf { it.warp && it.hasRegion } ?: return RouteCheck.UNKNOWN_REGION
+            _exit.value = exit
+        }
+        if (exit.inRussia) return RouteCheck.RUSSIAN_EXIT
         if (telegramAdapter && !telegramPrimed && masqueUp && _status.value !is VpnStatus.Connected) {
             // A cold cache refresh runs on the chosen tunnel. Don't stall route probes meanwhile.
             masque.telegramUpdater()(JSONArray())
         }
-        val network = awaitVpnNetwork() ?: return false
-        if (TelegramProbe.answers(network.socketFactory)) return true
+        val network = awaitVpnNetwork() ?: return RouteCheck.NETWORK_PENDING
+        if (TelegramProbe.answers(network.socketFactory)) return RouteCheck.PASSED
         delay(TELEGRAM_RECHECK_MS)
-        val again = awaitVpnNetwork() ?: return false
-        return TelegramProbe.answers(again.socketFactory)
+        val again = awaitVpnNetwork() ?: return RouteCheck.NETWORK_PENDING
+        return if (TelegramProbe.answers(again.socketFactory)) RouteCheck.PASSED else RouteCheck.TELEGRAM_UNREACHABLE
     }
 
     private fun reregister(): Boolean {
@@ -751,7 +790,7 @@ class VpnController(private val context: Context, private val store: Store) {
     private suspend fun connectCustom(text: String, split: SplitRule) {
         _status.value = VpnStatus.Working(text(R.string.st_connecting_custom))
         if (tryConfig(WarpConfig.applySplit(text, split), verify = false) == Outcome.OK) {
-            _status.value = VpnStatus.Connected(WarpConfig.endpointOf(text) ?: text(R.string.custom_endpoint), null, null, System.currentTimeMillis(), false)
+            _status.value = VpnStatus.Connected(WarpConfig.endpointOf(text) ?: text(R.string.custom_endpoint), null, System.currentTimeMillis(), false)
             startMonitor(checkQuality = false)
         } else {
             bringDown(keepService = store.wantConnected)
@@ -868,16 +907,23 @@ class VpnController(private val context: Context, private val store: Store) {
         (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && this is ForegroundServiceStartNotAllowedException) ||
             (this is IllegalStateException && message?.contains("Not allowed to start service") == true)
 
+    private fun masqueTarget(
+        account: MasqueAccount, route: MasqueRoute, settings: Settings,
+        saved: MasqueTarget? = null, endpoint: String? = null,
+    ) = MasqueTarget.select(
+        route, endpoint ?: "${account.endpointV4}:443", settings.quicSni, saved, QuicMask.defaultSni, QuicMask::randomSni,
+    )
+
     /**
      * Hands the VPN interface to the MASQUE core and waits until it reaches Cloudflare. The core's
      * sockets leave through the physical network (see [MasqueTunnel]), so probes keep working.
      */
     private suspend fun tryMasque(
         account: MasqueAccount,
-        route: MasqueRoute,
+        target: MasqueTarget,
         settings: Settings,
         split: SplitRule,
-        endpoint: String? = null,
+        verify: Boolean = true,
     ): Outcome {
         val config = Config.parse(
             BufferedReader(StringReader(WarpConfig.renderInterface(account.addressV4, account.addressV6, settings.dns.servers, split, MASQUE_MTU))),
@@ -887,9 +933,8 @@ class VpnController(private val context: Context, private val store: Store) {
         val started = System.currentTimeMillis()
         val established = establish {
             startExternal(config) { tun ->
-                runningMasque = route
-                val sni = settings.quicSni.ifBlank { QuicMask.randomSni() }
-                masque.start(tun, account, route, sni, MASQUE_MTU, endpoint ?: "${account.endpointV4}:443", telegramAdapter)
+                runningMasque = target
+                masque.start(tun, account, target.route, target.sni, MASQUE_MTU, target.endpoint, telegramAdapter)
             }
         }
         val up = System.currentTimeMillis()
@@ -903,6 +948,7 @@ class VpnController(private val context: Context, private val store: Store) {
             if (connected) "${joined - up} ms" else "none in ${joined - up} ms (${masque.lastError ?: "no answer"})"
         if (!connected) return Outcome.NO_HANDSHAKE
         if (telegramAdapter) primeTelegram()
+        if (!verify) return Outcome.OK
         val flows = trafficGoesThroughWarp()
         lastStages += ", trace ${System.currentTimeMillis() - joined} ms"
         tunnelCarries = flows
@@ -1009,6 +1055,25 @@ class VpnController(private val context: Context, private val store: Store) {
         }
     }.getOrNull()
 
+    private suspend fun checkReserve(): ReserveProbe.Result {
+        _exit.value = null
+        val network = awaitVpnNetwork() ?: return ReserveProbe.Result.Failed
+        val client = traceClient.newBuilder()
+            .socketFactory(network.socketFactory)
+            .dns(object : Dns {
+                override fun lookup(hostname: String) = network.getAllByName(hostname).toList()
+            })
+            .proxy(java.net.Proxy.NO_PROXY)
+            .followRedirects(false)
+            .retryOnConnectionFailure(false)
+            .build()
+        val result = ReserveProbe.check(client)
+        tunnelCarries = result != ReserveProbe.Result.Failed
+        _exit.value = (result as? ReserveProbe.Result.Warp)?.exit
+        Log.i(TAG, "final connectivity check: traffic=$tunnelCarries WARP=${_exit.value?.warp == true}")
+        return result
+    }
+
     private suspend fun awaitVpnNetwork(): Network? {
         val deadline = System.currentTimeMillis() + VPN_NETWORK_WAIT_MS
         while (System.currentTimeMillis() < deadline) {
@@ -1109,26 +1174,45 @@ class VpnController(private val context: Context, private val store: Store) {
         }
     }
 
-    private fun onConnectedMasque(account: MasqueAccount, route: MasqueRoute, degraded: Boolean, quick: Boolean = false) {
+    private fun onConnectedMasque(target: MasqueTarget, check: RouteCheck?, verified: Boolean = true, reserve: Boolean = false) {
         current = null
-        currentMasque = route
+        currentMasque = target.route
         retryDelayS = FIRST_RETRY_S
         _status.value = VpnStatus.Connected(
-            "${account.endpointV4}:443", null, null, System.currentTimeMillis(), verified = true, degraded = degraded, masque = route,
+            target.endpoint, null, System.currentTimeMillis(), verified, check, target.route, reserve,
         )
-        startMonitor(checkQuality = !quick && !degraded)
+        startMonitor(checkQuality = check == RouteCheck.PASSED)
     }
 
-    private fun onConnected(candidate: Candidate, verified: Boolean, degraded: Boolean, quick: Boolean = false) {
+    private fun onConnected(candidate: Candidate, verified: Boolean, check: RouteCheck?, reserve: Boolean = false) {
         store.lastGood = candidate
         current = candidate
         currentMasque = null
         retryDelayS = FIRST_RETRY_S
         _status.value = VpnStatus.Connected(
-            candidate.endpoint, candidate.params.obfuscation, candidate.rttMs, System.currentTimeMillis(), verified, degraded,
+            candidate.endpoint, candidate.params.obfuscation, System.currentTimeMillis(), verified, check, reserve = reserve,
         )
-        startMonitor(checkQuality = !quick && !degraded)
+        startMonitor(checkQuality = check == RouteCheck.PASSED)
     }
+
+    /** Collected only by the visible home screen. Do not feed HTTPS timings into connection state. */
+    internal fun responseTimes(session: VpnStatus.Connected) = flow<Long?> {
+        if (!session.verified) return@flow
+        emit(null)
+        while (_status.value === session) {
+            val ms = try {
+                awaitVpnNetwork()?.let { VpnResponse.measure(it.socketFactory, if (session.reserve) ReserveProbe.TRACE else TRACE_URL) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.d(TAG, "VPN response measurement unavailable", e)
+                null
+            }
+            if (_status.value !== session) return@flow
+            emit(ms)
+            delay(10_000)
+        }
+    }.flowOn(Dispatchers.IO)
 
     /**
      * Publishes traffic counters every second and watches the session: dead sessions by counters,
@@ -1139,7 +1223,10 @@ class VpnController(private val context: Context, private val store: Store) {
         stallDetector.reset()
         if (!tunnelCarries) _exit.value = null
         val update = if (telegramAdapter && masqueUp && !telegramPrimed) masque.telegramUpdater() else null
+        _traffic.value = Traffic()
         monitorJob = scope.launch {
+            val meter = TrafficMeter()
+            readTraffic()?.let { meter.sample(it, SystemClock.elapsedRealtime()) }
             if (update != null) launch {
                 while (isActive && store.telegramProxyEnabled) {
                     val list = telegramList()
@@ -1155,10 +1242,12 @@ class VpnController(private val context: Context, private val store: Store) {
             var quietUntil = System.currentTimeMillis() + MONITOR_GRACE_MS
             var nextQualityCheckAt = System.currentTimeMillis() + QUALITY_CHECK_EVERY_MS
             var rxAtLastCheck = 0L
+            var previousCheck: RouteCheck? = null
             while (isActive) {
                 delay(1000)
                 val traffic = readTraffic() ?: continue
-                _traffic.value = traffic
+                if (!isActive) break
+                _traffic.value = meter.sample(traffic, SystemClock.elapsedRealtime())
                 if (++tick % MONITOR_EVERY_S != 0) continue
 
                 val now = System.currentTimeMillis()
@@ -1182,8 +1271,13 @@ class VpnController(private val context: Context, private val store: Store) {
                     nextQualityCheckAt = now + QUALITY_CHECK_EVERY_MS
                     val flowing = traffic.rx - rxAtLastCheck >= QUALITY_CHECK_MIN_RX
                     rxAtLastCheck = traffic.rx
-                    if (flowing && !(trafficGoesThroughWarp() && routeIsGood())) {
-                        failover(text(R.string.reason_route_worse))
+                    if (flowing) {
+                        val check = if (trafficGoesThroughWarp()) checkRoute() else null
+                        // A single inconclusive service check should not tear down a working VPN.
+                        if (check == null || check == RouteCheck.RUSSIAN_EXIT ||
+                            (check.temporary && check == previousCheck)
+                        ) failover(text(R.string.reason_route_worse))
+                        previousCheck = check
                     }
                 }
             }

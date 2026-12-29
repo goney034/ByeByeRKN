@@ -22,16 +22,20 @@ with WARP, picks a server and connection settings, and reconnects automatically 
 
 [Telegram channel](https://t.me/ByeByeRKN_android)
 
-**Latest release — 0.2.3 Beta.** [Download the APK](https://github.com/alexus282/ByeByeRKN/releases/download/v0.2.3/ByeByeRKN-0.2.3.apk) · [Release notes](https://github.com/alexus282/ByeByeRKN/releases/tag/v0.2.3)
+**Latest release — 0.2.4 Beta.** [Download the APK](https://github.com/alexus282/ByeByeRKN/releases/download/v0.2.4/ByeByeRKN-0.2.4.apk) · [Release notes](https://github.com/alexus282/ByeByeRKN/releases/tag/v0.2.4)
 
 <p align="center">
-  <img src="art/screenshot-home.webp" width="280" alt="App home screen">
+  <img src="art/home-en.png" width="31%" alt="Home screen with Quick Connect enabled">
+  <img src="art/connected-en.png" width="31%" alt="WARP connection with response time and live transfer speeds">
+  <img src="art/settings-en.png" width="31%" alt="Settings for the Telegram proxy and VPN sharing">
 </p>
 
 ## Features
 
 - Automatic selection of the address, port, protocol settings and MTU. Working routes are remembered separately for each network.
-- Route checks using real traffic, rather than just a server response.
+- The home screen shows live download and upload speeds and a colour indicator for HTTPS response time through the VPN.
+- The app remembers the MASQUE server address and server name (SNI) that worked on each network.
+- **Apps** keeps search results visible above the keyboard. Scroll or select an app to dismiss the keyboard.
 - **Quick Connect** on the home screen skips the exit region and Telegram checks for a faster connection.
 - **Telegram proxy** in Settings is experimental and can be enabled for any WARP exit region. On supported ARM devices, the app selects an MTProxy and can switch to a backup when the current one stops responding.
 - The main button animates immediately when you disconnect. If WARP registration fails, the app suggests trying another network.
@@ -45,14 +49,19 @@ with WARP, picks a server and connection settings, and reconnects automatically 
   OPPO, vivo and other phones that stop apps in the background.
 - Optional WARP+ key. Without a key, the app uses free WARP.
 - WARP addresses and disguise sites can be updated without releasing a new app version (see below).
-- Share the VPN with a laptop or TV: an HTTP and SOCKS5 proxy works over the phone's hotspot, USB or Bluetooth
-  tethering while the VPN is connected. Only TCP traffic goes through the proxy.
+- **Settings → Share the VPN** can start the VPN and a Wi-Fi hotspot. Join the network using the details shown in the app.
+  On the other device, set the manual HTTP proxy to the phone address shown in ByeByeRKN and port `8080`.
+  Only TCP traffic from apps that use the proxy goes through the VPN. SOCKS5, USB and Bluetooth tethering are also supported.
 - Android TV: launcher icon, remote control navigation and a layout for wide screens.
 
 ## Installation
 
 Download the APK from the [latest release](https://github.com/alexus282/ByeByeRKN/releases/latest) and install it.
 If you already use ByeByeRKN, install the new APK over your current version to keep your settings.
+Starting with 0.2.4, use **Settings → Check for updates** to download future releases in the app.
+ByeByeRKN checks the package, version and signing certificate before Android asks you to confirm installation.
+Installing an update briefly disconnects the VPN.
+
 For automatic updates, add this repository's URL to [Obtainium](https://github.com/ImranR98/Obtainium).
 
 Verify the APK using its signing certificate fingerprint (`apksigner verify --print-certs`):
@@ -75,9 +84,11 @@ Apart from the tunnel itself, the app makes these network requests:
 
 - Cloudflare API: register a WARP account and, when MASQUE is first needed, a separate device.
   Keys are generated on the phone; private keys never leave it.
-- WARP servers and `cloudflare.com/cdn-cgi/trace`: route selection and connection checks.
-- Telegram data centres: one of the connection quality checks.
-- `github.com`: check for a new version, at most once a day when the app is opened.
+- The app uses WARP servers and `1.1.1.1/cdn-cgi/trace` to check routes and measure response time.
+- If the search ends without a verified route, the app can try `1.0.0.1/cdn-cgi/trace` on a tunnel that completed a handshake.
+  If that check is inconclusive, `connectivitycheck.gstatic.com/generate_204` tests internet access only.
+- Telegram data centres are checked in standard mode.
+- The app checks GitHub for updates on launch at most once a day or when you request a check. It downloads the APK only when you choose to.
 - `raw.githubusercontent.com`: download the signed address catalog and its signature, with a daily update interval.
   If the download or verification fails, the app keeps its existing catalog.
 - With the Telegram proxy enabled, the app fetches a public MTProxy list from GitHub, caches it for 24 hours and tests candidates through WARP. Telegram traffic may pass through the selected public proxy.
@@ -142,12 +153,12 @@ Otherwise, it keeps its existing catalog. To publish an update:
    in parallel. This identifies responding address, port and parameter combinations in a few seconds without starting a VPN.
 3. **Protocol settings** (`awg/`): different AmneziaWG initial packets (QUIC per RFC 9001, STUN, DNS, SIP and others)
    are tried in turn. The server remains standard WireGuard, so only client-side settings change.
-4. **Route quality** (`RouteSearch` in `vpn/VpnController.kt`): a route is considered good when traffic flows through WARP
-   and the test requests succeed. If no good route is available, the app connects to the best one found and shows a warning.
-   Results are stored separately for each network (`data/RouteBook.kt`).
-5. **MASQUE** (`masque/`): if AmneziaWG finds no good route, the app tries WARP over MASQUE, as in the modern official
-   client: HTTP/3, HTTP/2 over TCP, and the official server name. A separate WARP device is registered for this.
-   The core is built from [usque](https://github.com/Diniboy1123/usque); see [`masque/README.md`](masque/README.md).
+4. **Route quality**. The app checks WARP, the exit region and Telegram separately. Quick Connect skips the last two checks.
+   If a fallback confirms internet access alone, the app warns that WARP is unverified. Response times on the home screen
+   do not affect route selection.
+5. **MASQUE** supports HTTP/3 and HTTP/2 over TCP. ByeByeRKN registers a separate WARP device and can retry a working
+   address and server name before scanning again. The core is based on [usque](https://github.com/Diniboy1123/usque).
+   See [the MASQUE build notes](masque/README.md).
 6. **Session monitoring** (`vpn/StallDetector.kt`, `vpn/NetworkWatcher.kt`): the app watches tunnel counters and checks
    suspected failures with a real request. A network change or recovery triggers a new handshake immediately.
    If no route works, searches are retried with increasing delays. Automatic searches are postponed if the phone overheats.

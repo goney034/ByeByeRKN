@@ -1,6 +1,5 @@
 package com.dostup.app.ui
 
-import android.content.Intent
 import android.widget.Toast
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
@@ -15,7 +14,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.interaction.collectIsPressedAsState
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -73,12 +71,12 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.net.toUri
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dostup.app.BuildConfig
 import com.dostup.app.R
+import com.dostup.app.data.RouteCheck
 import com.dostup.app.data.SplitMode
 import com.dostup.app.data.Store
 import com.dostup.app.split.AppCatalog
@@ -86,7 +84,6 @@ import com.dostup.app.system.BackgroundWork
 import com.dostup.app.update.ApkInstaller
 import com.dostup.app.update.UpdateChecker
 import com.dostup.app.vpn.ExitInfo
-import com.dostup.app.vpn.Traffic
 import com.dostup.app.vpn.VpnController
 import com.dostup.app.vpn.VpnStatus
 import kotlinx.coroutines.Dispatchers
@@ -105,9 +102,9 @@ fun HomeScreen(
     requestConnect: () -> Unit,
     openApps: () -> Unit,
     openSettings: () -> Unit,
+    openUpdate: () -> Unit,
 ) {
     val status by vpn.status.collectAsStateWithLifecycle()
-    val traffic by vpn.traffic.collectAsStateWithLifecycle()
     val exit by vpn.exit.collectAsStateWithLifecycle()
     val newVersion by updates.newVersion.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -126,7 +123,7 @@ fun HomeScreen(
         SplitChip(store, openApps)
         newVersion?.let { version ->
             Spacer(Modifier.height(8.dp))
-            UpdateChip(version, updates.releasesUrl, BuildConfig.RELEASES_REPO)
+            HomeChip(Icons.Outlined.Info, stringResource(R.string.update_available, version), openUpdate)
         }
         if (backgroundAtRisk) {
             Spacer(Modifier.height(8.dp))
@@ -156,7 +153,7 @@ fun HomeScreen(
                     StatusLine(status)
                 }
                 Spacer(Modifier.width(32.dp))
-                Box(Modifier.weight(1f)) { ServerCard(status, traffic, store, exit, sheet = false) }
+                Box(Modifier.weight(1f)) { ServerCard(status, vpn, store, exit, sheet = false) }
             }
         } else {
             Column(
@@ -170,7 +167,7 @@ fun HomeScreen(
                 Spacer(Modifier.height(36.dp))
                 StatusLine(status)
                 Spacer(Modifier.weight(1f))
-                ServerCard(status, traffic, store, exit)
+                ServerCard(status, vpn, store, exit)
             }
         }
     }
@@ -281,8 +278,19 @@ private fun StatusLine(status: VpnStatus) {
         is VpnStatus.Failed -> status.message to Palette.danger
         is VpnStatus.Connected -> {
             val duration = formatDuration((now - status.since) / 1000)
-            val line = stringResource(if (status.verified) R.string.status_connected else R.string.status_connected_unverified, duration)
-            (if (status.degraded) line + "\n" + stringResource(R.string.status_degraded) else line) to Palette.brand
+            val line = stringResource(when {
+                status.reserve && !status.verified -> R.string.status_internet_only
+                status.verified -> R.string.status_connected
+                else -> R.string.status_connected_unverified
+            }, duration)
+            val warning = when (status.check) {
+                RouteCheck.RUSSIAN_EXIT -> R.string.status_degraded
+                RouteCheck.TELEGRAM_UNREACHABLE -> R.string.status_telegram_unreachable
+                RouteCheck.UNKNOWN_REGION -> R.string.status_region_unknown
+                RouteCheck.NETWORK_PENDING -> R.string.status_network_pending
+                else -> null
+            }
+            (if (warning != null) line + "\n" + stringResource(warning) else line) to Palette.brand
         }
     }
     Text(
@@ -314,28 +322,6 @@ private fun SplitChip(store: Store, onClick: () -> Unit) {
 }
 
 @Composable
-private fun UpdateChip(version: String, url: String, repo: String) {
-    val context = LocalContext.current
-    val state by ApkInstaller.state.collectAsStateWithLifecycle()
-    val label = when (val s = state) {
-        is ApkInstaller.State.Downloading -> stringResource(R.string.update_downloading, s.percent)
-        is ApkInstaller.State.Ready -> stringResource(R.string.update_install, version)
-        ApkInstaller.State.Failed -> stringResource(R.string.update_failed)
-        ApkInstaller.State.Idle -> stringResource(R.string.update_available, version)
-    }
-    HomeChip(Icons.Outlined.Info, label) {
-        // Fork: download inside the app and install. When that fails, the release page is the way out.
-        if (state == ApkInstaller.State.Failed) {
-            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
-        } else {
-            // Any surprise from the installer must not take the app down: the release page is the way out.
-            runCatching { ApkInstaller.onTap(context, repo, version) }
-                .onFailure { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
-        }
-    }
-}
-
-@Composable
 private fun HomeChip(icon: ImageVector, label: String, onClick: () -> Unit) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
@@ -356,7 +342,7 @@ private fun HomeChip(icon: ImageVector, label: String, onClick: () -> Unit) {
 
 /** Bottom sheet-like summary of the server, like Amnezia's server drawer. */
 @Composable
-private fun ServerCard(status: VpnStatus, traffic: Traffic, store: Store, exit: ExitInfo?, sheet: Boolean = true) {
+private fun ServerCard(status: VpnStatus, vpn: VpnController, store: Store, exit: ExitInfo?, sheet: Boolean = true) {
     val connected = status as? VpnStatus.Connected
     val custom = store.customConfig != null
     Column(
@@ -398,11 +384,7 @@ private fun ServerCard(status: VpnStatus, traffic: Traffic, store: Store, exit: 
         )
         if (connected != null) {
             Spacer(Modifier.height(16.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
-                Stat(stringResource(R.string.stat_ping), connected.rttMs?.let { stringResource(R.string.unit_ms, it) } ?: "—")
-                Stat(stringResource(R.string.stat_received), formatBytes(traffic.rx))
-                Stat(stringResource(R.string.stat_sent), formatBytes(traffic.tx))
-            }
+            ConnectionStats(vpn, connected)
         }
         if (!custom) {
             val settings by store.settings.collectAsStateWithLifecycle()
@@ -423,22 +405,6 @@ private fun ServerCard(status: VpnStatus, traffic: Traffic, store: Store, exit: 
             )
         }
     }
-}
-
-@Composable
-private fun Stat(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, color = Palette.textQuaternary, fontSize = 12.sp)
-        Text(value, color = Palette.textSecondary, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-private fun formatBytes(bytes: Long): String = when {
-    bytes < 1024 -> stringResource(R.string.size_bytes, bytes)
-    bytes < 1024 * 1024 -> stringResource(R.string.size_kb, bytes / 1024.0)
-    bytes < 1024L * 1024 * 1024 -> stringResource(R.string.size_mb, bytes / (1024.0 * 1024))
-    else -> stringResource(R.string.size_gb, bytes / (1024.0 * 1024 * 1024))
 }
 
 private fun formatDuration(seconds: Long): String {

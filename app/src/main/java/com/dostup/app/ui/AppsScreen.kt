@@ -4,22 +4,31 @@ import android.content.Context
 import android.util.LruCache
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -29,10 +38,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.unit.dp
@@ -78,26 +91,49 @@ fun AppsScreen(vpn: VpnController, store: Store) {
     val scrollBehavior = MiuixScrollBehavior()
 
     val mode = settings.splitMode
+    val listState = rememberLazyListState()
+    val dragging by listState.interactionSource.collectIsDraggedAsState()
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focus = LocalFocusManager.current
+    var searchFocused by remember { mutableStateOf(false) }
+    val editing = searchFocused && WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val showApply = changed && status is VpnStatus.Connected
+    fun dismissSearch() {
+        if (searchFocused) {
+            keyboard?.hide()
+            focus.clearFocus()
+        }
+    }
+    LaunchedEffect(dragging) {
+        if (dragging) dismissSearch()
+    }
+    LaunchedEffect(editing) {
+        if (editing) listState.scrollToItem(0)
+    }
     val selected = if (mode == SplitMode.INCLUDE) settings.includedApps else settings.excludedApps
     // Selected apps first, frozen per mode so rows don't jump while ticking boxes.
     val orderedApps = remember(apps, mode) { apps?.sortedByDescending { it.packageName in selected } }
     fun setSelected(next: Set<String>) {
+        dismissSearch()
         changed = true
         store.updateSettings { if (mode == SplitMode.INCLUDE) it.copy(includedApps = next) else it.copy(excludedApps = next) }
     }
 
-    Box(Modifier.fillMaxSize().background(Palette.bgBase)) {
+    Box(Modifier.fillMaxSize().background(Palette.bgBase).imePadding()) {
         Column(Modifier.fillMaxSize()) {
-            TopAppBar(title = stringResource(R.string.nav_apps), largeTitle = stringResource(R.string.split_tunnel), scrollBehavior = scrollBehavior)
+            if (editing) Spacer(Modifier.statusBarsPadding())
+            else TopAppBar(title = stringResource(R.string.nav_apps), largeTitle = stringResource(R.string.split_tunnel), scrollBehavior = scrollBehavior)
             LazyColumn(
                 Modifier.align(Alignment.CenterHorizontally).widthIn(max = MaxContentWidth).fillMaxSize().overScrollVertical().nestedScroll(scrollBehavior.nestedScrollConnection),
+                state = listState,
                 contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 24.dp),
             ) {
-                item {
+                if (!editing) item {
                     TabRow(
                         tabs = listOf(stringResource(R.string.tab_all), stringResource(R.string.tab_except), stringResource(R.string.tab_only)),
                         selectedTabIndex = modes.indexOf(mode),
                         onTabSelected = { index ->
+                            dismissSearch()
                             changed = true
                             store.updateSettings { it.copy(splitMode = modes[index]) }
                         },
@@ -122,7 +158,7 @@ fun AppsScreen(vpn: VpnController, store: Store) {
                     )
                 }
 
-                if (changed && status is VpnStatus.Connected) {
+                if (showApply && !editing) {
                     item {
                         SectionCard(Modifier.padding(top = 20.dp)) {
                             SuperArrow(
@@ -141,7 +177,7 @@ fun AppsScreen(vpn: VpnController, store: Store) {
 
                 if (mode == SplitMode.ALL) return@LazyColumn
 
-                item {
+                if (!editing) item {
                     SectionTitle(stringResource(R.string.quick_pick))
                     SectionCard {
                         // Fork: no "add Russian services" row in the "except" mode.
@@ -170,8 +206,8 @@ fun AppsScreen(vpn: VpnController, store: Store) {
 
                 val visible = list
                     .filter { query.isBlank() || it.label.contains(query, true) || it.packageName.contains(query, true) }
-                item {
-                    SectionTitle(stringResource(R.string.apps_count, list.count { it.packageName in selected }, list.size))
+                item(key = "app-search") {
+                    if (!editing) SectionTitle(stringResource(R.string.apps_count, list.count { it.packageName in selected }, list.size))
                     TextField(
                         value = query,
                         onValueChange = { query = it },
@@ -186,9 +222,22 @@ fun AppsScreen(vpn: VpnController, store: Store) {
                                 tint = Palette.textQuaternary,
                             )
                         },
-                        modifier = Modifier.fillMaxWidth(),
+                        trailingIcon = {
+                            if (query.isNotEmpty()) {
+                                Icon(
+                                    Icons.Outlined.Close, stringResource(R.string.clear_search),
+                                    Modifier.size(48.dp).clickable { query = "" }.padding(14.dp),
+                                    tint = Palette.textSecondary,
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth().onFocusChanged { searchFocused = it.hasFocus },
                     )
                     Spacer(Modifier.height(12.dp))
+                }
+                if (visible.isEmpty()) item {
+                    Text(stringResource(R.string.no_apps_found), color = Palette.textTertiary,
+                        modifier = Modifier.padding(12.dp), fontSize = 15.sp)
                 }
                 itemsIndexed(visible, key = { _, app -> app.packageName }) { index, app ->
                     val checked = app.packageName in selected

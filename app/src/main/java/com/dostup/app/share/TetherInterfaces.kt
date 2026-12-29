@@ -6,6 +6,9 @@ import android.net.NetworkCapabilities
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.NetworkInterface
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.io.IOException
 
 /**
  * The phone's own addresses on its hotspot, USB or Bluetooth tethering. Those interfaces carry
@@ -32,5 +35,28 @@ object TetherInterfaces {
             }
             .flatMap { it.inetAddresses.toList() }
             .filter { it is Inet4Address && it.isSiteLocalAddress }
+    }
+
+    /** DNS and TCP must stay on the VPN even while Android is changing its default network. */
+    @Suppress("DEPRECATION")
+    fun connectViaVpn(context: Context, host: String, port: Int): Socket {
+        val connectivity = context.getSystemService(ConnectivityManager::class.java)
+        val vpn = connectivity.allNetworks.firstOrNull {
+            connectivity.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        } ?: throw IOException("VPN not available")
+        val addresses = vpn.getAllByName(host)
+        for (address in addresses) {
+            if (address.isAnyLocalAddress || address.isLoopbackAddress || address.isLinkLocalAddress ||
+                address.isSiteLocalAddress || address.isMulticastAddress) continue
+            val socket = vpn.socketFactory.createSocket()
+            try {
+                socket.tcpNoDelay = true
+                socket.connect(InetSocketAddress(address, port), 8_000)
+                return socket
+            } catch (_: IOException) {
+                runCatching { socket.close() }
+            }
+        }
+        throw IOException("Target unreachable through VPN")
     }
 }

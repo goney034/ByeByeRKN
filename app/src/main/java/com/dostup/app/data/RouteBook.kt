@@ -1,6 +1,7 @@
 package com.dostup.app.data
 
 import com.dostup.app.masque.MasqueRoute
+import com.dostup.app.masque.MasqueTarget
 import com.dostup.app.probe.WarpEndpoints
 import org.json.JSONArray
 import org.json.JSONObject
@@ -19,12 +20,22 @@ class RouteBook(
     /** When every MASQUE route failed here, so searches skip it for a while. */
     private var masqueFailedAt: Long = 0,
 ) {
-    class Route(val candidate: Candidate, val good: Boolean, val okAt: Long, val failures: Int)
+    class Route(val candidate: Candidate, val check: RouteCheck, val okAt: Long, val failures: Int) {
+        val good get() = check.accepted
+    }
 
-    class MasqueResult(val route: MasqueRoute, val good: Boolean, val okAt: Long, val failures: Int)
+    data class MasqueResult(
+        val route: MasqueRoute, val check: RouteCheck, val okAt: Long, val failures: Int,
+        val target: MasqueTarget? = null,
+    ) {
+        val good get() = check.accepted
+    }
+
+    fun savedTarget(now: Long): MasqueTarget? =
+        masque?.takeIf { it.failures == 0 && now - it.okAt < ROUTE_TTL_MS }?.target
 
     /** The MASQUE route that was fully good here, worth trying before a fresh scan. */
-    fun knownMasque(now: Long): MasqueRoute? = masque?.takeIf { it.good && now - it.okAt < ROUTE_TTL_MS }?.route
+    fun knownMasque(now: Long): MasqueRoute? = masque?.takeIf { (it.good || it.check.retryDue(it.okAt, now)) && now - it.okAt < ROUTE_TTL_MS }?.route
 
     /** A fresh MASQUE success can be more recent than every cached AWG route. */
     fun preferMasque(now: Long): Boolean {
@@ -35,25 +46,29 @@ class RouteBook(
 
     /** Seed the first quick search with all verified routes, including regional fallbacks. */
     fun forQuickConnect(): RouteBook = RouteBook(
-        routes.map { Route(it.candidate, true, it.okAt, it.failures) }.toMutableList(),
-        masque = masque?.let { MasqueResult(it.route, true, it.okAt, it.failures) },
+        routes.map { Route(it.candidate, RouteCheck.QUICK, it.okAt, it.failures) }.toMutableList(),
+        masque = masque?.let { it.copy(check = RouteCheck.QUICK) },
     )
 
     fun isMasqueFailing(now: Long): Boolean = now - masqueFailedAt < BAD_FAMILY_TTL_MS
 
-    fun recordMasqueSuccess(route: MasqueRoute, good: Boolean, now: Long) {
-        masque = MasqueResult(route, good, now, 0)
+    fun recordMasqueSuccess(route: MasqueRoute, check: RouteCheck, now: Long, target: MasqueTarget? = null) {
+        masque = MasqueResult(route, check, now, 0, target)
         masqueFailedAt = 0
     }
 
     fun recordMasqueFailure(route: MasqueRoute) {
         val known = masque?.takeIf { it.route == route } ?: return
-        masque = if (known.failures + 1 >= MAX_FAILURES) null else MasqueResult(route, known.good, known.okAt, known.failures + 1)
+        masque = if (known.failures + 1 >= MAX_FAILURES) null else known.copy(failures = known.failures + 1)
     }
 
     /** Every MASQUE route was tried here and none connected. */
     fun recordMasqueUnreachable(now: Long) {
         masqueFailedAt = now
+    }
+
+    fun clearMasqueUnreachable() {
+        masqueFailedAt = 0
     }
 
     /** Remembered routes worth trying, the most trustworthy first. */
@@ -64,7 +79,7 @@ class RouteBook(
 
     /** Routes that were fully good here: the ones worth reconnecting to. */
     fun knownGood(now: Long): List<Candidate> {
-        val good = routes.filter { it.good }.map { it.candidate }
+        val good = routes.filter { it.good || it.check.retryDue(it.okAt, now) }.map { it.candidate }
         return known(now).filter { candidate -> good.any { it === candidate } }
     }
 
@@ -74,11 +89,15 @@ class RouteBook(
         return known(now).firstOrNull { candidate -> degraded.any { it === candidate } }
     }
 
-    fun recordSuccess(candidate: Candidate, good: Boolean, now: Long) {
+    fun recordSuccess(candidate: Candidate, check: RouteCheck, now: Long) {
         routes.removeAll { it.candidate.sameRoute(candidate) }
-        routes.add(Route(candidate, good, now, 0))
-        if (good) badFamilies.remove(WarpEndpoints.familyOf(candidate.endpoint))
-        else badFamilies[WarpEndpoints.familyOf(candidate.endpoint)] = now
+        routes.add(Route(candidate, check, now, 0))
+        val family = WarpEndpoints.familyOf(candidate.endpoint)
+        when (check) {
+            RouteCheck.RUSSIAN_EXIT -> badFamilies[family] = now
+            RouteCheck.UNKNOWN_REGION -> Unit
+            else -> badFamilies.remove(family)
+        }
         trim(now)
     }
 
@@ -90,7 +109,7 @@ class RouteBook(
         if (route.failures + 1 >= MAX_FAILURES) {
             routes.removeAt(index)
         } else {
-            routes[index] = Route(route.candidate, route.good, route.okAt, route.failures + 1)
+            routes[index] = Route(route.candidate, route.check, route.okAt, route.failures + 1)
         }
     }
 
@@ -117,14 +136,15 @@ class RouteBook(
     fun toJson(): String = JSONObject()
         .put("routes", JSONArray().apply {
             routes.forEach {
-                put(JSONObject().put("c", it.candidate.toJson()).put("good", it.good).put("okAt", it.okAt).put("failures", it.failures))
+                put(JSONObject().put("c", it.candidate.toJson()).put("good", it.good).put("check", it.check.name).put("okAt", it.okAt).put("failures", it.failures))
             }
         })
         .put("bad", JSONObject().apply { badFamilies.forEach { (family, at) -> put(family, at) } })
         .put("masqueFailedAt", masqueFailedAt)
         .apply {
             masque?.let {
-                put("masque", JSONObject().put("route", it.route.name).put("good", it.good).put("okAt", it.okAt).put("failures", it.failures))
+                put("masque", JSONObject().put("route", it.route.name).put("good", it.good).put("check", it.check.name).put("okAt", it.okAt).put("failures", it.failures)
+                    .put("endpoint", it.target?.endpoint).put("sni", it.target?.sni))
             }
         }
         .toString()
@@ -145,7 +165,7 @@ class RouteBook(
                 val candidate = runCatching { Candidate.fromJson(item.getString("c")) }.getOrNull() ?: continue
                 routes += Route(
                     candidate,
-                    item.getBoolean("good"),
+                    RouteCheck.restore(item.optString("check"), item.getBoolean("good")),
                     item.getLong("okAt"),
                     item.getInt("failures"),
                 )
@@ -156,7 +176,12 @@ class RouteBook(
             // Books saved before MASQUE existed simply have no MASQUE results.
             val masque = root.optJSONObject("masque")?.let {
                 runCatching {
-                    MasqueResult(MasqueRoute.valueOf(it.getString("route")), it.getBoolean("good"), it.getLong("okAt"), it.getInt("failures"))
+                    val route = MasqueRoute.valueOf(it.getString("route"))
+                    val check = RouteCheck.restore(it.optString("check"), it.getBoolean("good"))
+                    val target = it.optString("endpoint").takeIf(String::isNotBlank)?.let { endpoint ->
+                        MasqueTarget(route, endpoint, it.optString("sni"))
+                    }
+                    MasqueResult(route, check, it.getLong("okAt"), it.getInt("failures"), target)
                 }.getOrNull()
             }
             RouteBook(routes, bad, masque, root.optLong("masqueFailedAt", 0))

@@ -17,6 +17,8 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.List
@@ -97,11 +99,13 @@ private fun DostupRoot(app: DostupApp, connectRequested: Boolean, onConnectHandl
     val context = LocalContext.current
     val resources = LocalResources.current
     var tab by rememberSaveable { mutableIntStateOf(0) }
+    var showUpdate by rememberSaveable { mutableStateOf(false) }
 
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) {
             app.vpn.connect()
         } else {
+            app.hotspot.stop()
             Toast.makeText(context, resources.getString(R.string.toast_vpn_permission_needed), Toast.LENGTH_LONG).show()
         }
     }
@@ -145,12 +149,15 @@ private fun DostupRoot(app: DostupApp, connectRequested: Boolean, onConnectHandl
         },
     ) { padding ->
         // Screens draw under the status bar themselves; only the navigation bar is reserved here.
-        Box(Modifier.padding(bottom = padding.calculateBottomPadding())) {
+        val bottom = PaddingValues(bottom = padding.calculateBottomPadding())
+        Box(Modifier.padding(bottom).consumeWindowInsets(bottom)) {
             when (tab) {
-                0 -> HomeScreen(app.vpn, app.store, app.updates, requestConnect, openApps = { tab = 1 }, openSettings = { tab = 2 })
+                0 -> HomeScreen(app.vpn, app.store, app.updates, requestConnect, openApps = { tab = 1 },
+                    openSettings = { tab = 2 }, openUpdate = { showUpdate = true })
                 1 -> AppsScreen(app.vpn, app.store)
-                else -> SettingsScreen(app.vpn, app.store)
+                else -> SettingsScreen(app.vpn, app.store, app.updates, requestConnect) { showUpdate = true }
             }
         }
     }
+    if (showUpdate) UpdateDialog(app.updates, fromSettings = tab == 2) { showUpdate = false }
 }
