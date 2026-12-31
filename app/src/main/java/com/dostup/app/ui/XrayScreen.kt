@@ -10,11 +10,19 @@ import android.net.Uri
 import android.net.VpnService
 import android.widget.Toast
 import android.text.format.DateUtils
+import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Close
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.draw.clip
+import top.yukonga.miuix.kmp.basic.Icon
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.lazy.items
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.ui.text.font.FontWeight
@@ -135,17 +143,25 @@ fun XrayScreen(vpn: VpnController) {
     var ping by remember { mutableLongStateOf(-1L) }
     var since by remember { mutableLongStateOf(0L) }
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    var drawer by rememberSaveable { mutableStateOf(false) }
+    var tests by remember { mutableStateOf(emptyMap<String, Long>()) }
+    var testing by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(c: Context, intent: Intent) {
+                if (intent.action == XrayVpnService.ACTION_TESTED) {
+                    val raw = intent.getStringExtra(XrayVpnService.EXTRA_SERVER) ?: return
+                    tests = tests + (raw to intent.getLongExtra(XrayVpnService.EXTRA_PING, -1))
+                    return
+                }
                 status = intent.getStringExtra(XrayVpnService.EXTRA_STATUS) ?: XrayVpnService.OFF
                 detail = intent.getStringExtra(XrayVpnService.EXTRA_DETAIL).orEmpty()
                 ping = intent.getLongExtra(XrayVpnService.EXTRA_PING, -1)
                 since = intent.getLongExtra(XrayVpnService.EXTRA_SINCE, 0)
             }
         }
-        ContextCompat.registerReceiver(context, receiver, IntentFilter(XrayVpnService.ACTION_STATUS), ContextCompat.RECEIVER_NOT_EXPORTED)
+        ContextCompat.registerReceiver(context, receiver, IntentFilter(XrayVpnService.ACTION_STATUS).apply { addAction(XrayVpnService.ACTION_TESTED) }, ContextCompat.RECEIVER_NOT_EXPORTED)
         onDispose { context.unregisterReceiver(receiver) }
     }
     // Live ping: only while this screen is in front.
@@ -221,6 +237,14 @@ fun XrayScreen(vpn: VpnController) {
     val working = status == XrayVpnService.CONNECTING
     val active = connected || working || status == XrayVpnService.NO_REPLY
     val server = servers.getOrNull(selected)?.let { raw -> remember(raw) { LinkParser.parse(raw) } }
+    val tested = servers.count { it in tests }
+    // Ends when every server has answered, or after half a minute of silence.
+    LaunchedEffect(testing, tested) {
+        if (testing) {
+            if (tested < servers.size) delay(30_000)
+            testing = false
+        }
+    }
 
     LazyColumn(
         Modifier.fillMaxSize().background(Palette.bgBase).statusBarsPadding(),
@@ -229,7 +253,13 @@ fun XrayScreen(vpn: VpnController) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         item {
-            Column(Modifier.fillMaxWidth().padding(vertical = 28.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(stringResource(R.string.xray_title), color = Palette.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                Text(stringResource(R.string.xray_about), color = Palette.textTertiary, fontSize = 13.sp, textAlign = TextAlign.Center)
+            }
+        }
+        item {
+            Column(Modifier.fillMaxWidth().padding(vertical = 12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 ConnectButton(
                     connected = connected,
                     working = working,
@@ -245,7 +275,7 @@ fun XrayScreen(vpn: VpnController) {
                         if (ask == null) start() else permission.launch(ask)
                     }
                 }
-                Spacer(Modifier.height(36.dp))
+                Spacer(Modifier.height(24.dp))
                 val line = when (status) {
                     XrayVpnService.CONNECTING -> stringResource(R.string.xray_connecting)
                     XrayVpnService.CONNECTED -> stringResource(
@@ -271,60 +301,112 @@ fun XrayScreen(vpn: VpnController) {
         }
         item {
             SectionCard {
-                Column(Modifier.fillMaxWidth().padding(20.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(server?.name ?: "Xray", color = Palette.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-                    server?.let { Text(it.outbound.optString("protocol"), color = Palette.textTertiary, fontSize = 14.sp) }
+                Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(server?.name ?: stringResource(R.string.xray_pick), color = Palette.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+                    server?.let { Text(it.outbound.optString("protocol"), color = Palette.textTertiary, fontSize = 13.sp) }
                     if (active && ping >= 0) {
-                        Spacer(Modifier.height(8.dp))
-                        Text(stringResource(R.string.xray_ping, ping), color = Palette.xray, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(6.dp))
+                        Text(stringResource(R.string.xray_ping, ping), color = Palette.xray, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }
         }
+        // The drawer: everything that adds or refreshes servers, closed until needed.
         item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(stringResource(R.string.xray_paste), { import(clipboard()) }, Modifier.weight(1f))
-                TextButton(stringResource(R.string.xray_file), { file.launch(arrayOf("*/*")) }, Modifier.weight(1f))
+            SectionCard(Modifier.animateContentSize()) {
+                Column(Modifier.fillMaxWidth()) {
+                    Row(
+                        Modifier.fillMaxWidth().clickable { drawer = !drawer }.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(stringResource(R.string.xray_add), Modifier.weight(1f), color = Palette.textPrimary, fontSize = 15.sp)
+                        Text(if (drawer) "▲" else "▼", color = Palette.xray)
+                    }
+                    if (drawer) {
+                        DrawerRow(stringResource(R.string.xray_paste)) { import(clipboard()) }
+                        DrawerRow(stringResource(R.string.xray_file)) { file.launch(arrayOf("*/*")) }
+                        DrawerRow(stringResource(R.string.xray_sub_add), !updating) {
+                            val url = clipboard().trim()
+                            if (url.startsWith("https://") && url.none { it.isWhitespace() }) update(listOf(url)) else toast(R.string.xray_sub_bad)
+                        }
+                        if (subs.isNotEmpty()) {
+                            DrawerRow(stringResource(R.string.xray_sub_update), !updating) { update(subs.keys) }
+                            RowDivider()
+                            for (url in subs.keys) Row(Modifier.fillMaxWidth().padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                                // Only the host: the rest of a subscription address is a secret token.
+                                Text("${Uri.parse(url).host} (${subs[url]?.size ?: 0})", Modifier.weight(1f), color = Palette.textTertiary, fontSize = 13.sp)
+                                DeleteButton(!updating) {
+                                    val old = subs[url].orEmpty().toSet()
+                                    setServers(servers.filterNot { it in old })
+                                    subs = subs - url
+                                    saveSubs(context, subs)
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
-        item { SectionTitle(stringResource(R.string.xray_subs)) }
-        item {
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(stringResource(R.string.xray_sub_add), {
-                    val url = clipboard().trim()
-                    if (url.startsWith("https://") && url.none { it.isWhitespace() }) update(listOf(url)) else toast(R.string.xray_sub_bad)
-                }, Modifier.weight(1f), enabled = !updating)
-                TextButton(stringResource(R.string.xray_sub_update), { update(subs.keys) }, Modifier.weight(1f), enabled = !updating && subs.isNotEmpty())
-            }
-        }
-        items(subs.keys.toList()) { url ->
+        if (servers.isEmpty()) item { Text(stringResource(R.string.xray_empty), color = Palette.textQuaternary, textAlign = TextAlign.Center) }
+        else item {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                // Only the host: the rest of a subscription address is a secret token.
-                Text("${Uri.parse(url).host} (${subs[url]?.size ?: 0})", Modifier.weight(1f), color = Palette.textSecondary)
-                TextButton(stringResource(R.string.xray_delete), {
-                    val old = subs[url].orEmpty().toSet()
-                    setServers(servers.filterNot { it in old })
-                    subs = subs - url
-                    saveSubs(context, subs)
-                }, enabled = !updating)
+                Text("${stringResource(R.string.xray_servers)} (${servers.size})", Modifier.weight(1f), color = Palette.textSecondary, fontSize = 15.sp)
+                TextButton(
+                    if (testing) "$tested/${servers.size}" else stringResource(R.string.xray_test),
+                    {
+                        tests = emptyMap()
+                        testing = true
+                        XrayVpnService.test(context, servers)
+                    },
+                    enabled = !testing,
+                )
             }
         }
-        if (servers.isEmpty()) item { Text(stringResource(R.string.xray_empty), color = Palette.textQuaternary) }
         itemsIndexed(servers) { index, raw ->
             Row(
-                Modifier.fillMaxWidth().clickable {
-                    selected = index
-                    save(context, servers, selected)
-                }.padding(vertical = 4.dp),
+                Modifier.fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(Palette.bgSurface)
+                    .clickable {
+                        selected = index
+                        save(context, servers, selected)
+                    }
+                    .padding(start = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
                     (if (index == selected) "● " else "○ ") + (remember(raw) { LinkParser.parse(raw)?.name } ?: "?"),
-                    Modifier.weight(1f),
+                    Modifier.weight(1f).padding(vertical = 8.dp),
                     color = if (index == selected) Palette.xray else Palette.textPrimary,
+                    fontSize = 14.sp,
+                    maxLines = 2,
                 )
-                TextButton(stringResource(R.string.xray_delete), { setServers(servers.filterIndexed { i, _ -> i != index }) })
+                tests[raw]?.let { ms ->
+                    Text(
+                        if (ms < 0) stringResource(R.string.xray_dead) else stringResource(R.string.xray_ms, ms),
+                        color = if (ms < 0) Palette.danger else Palette.xray,
+                        fontSize = 13.sp,
+                    )
+                }
+                DeleteButton { setServers(servers.filterIndexed { i, _ -> i != index }) }
             }
         }
+    }
+}
+
+@Composable
+private fun DrawerRow(label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    Text(
+        label,
+        Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(horizontal = 24.dp, vertical = 14.dp),
+        color = if (enabled) Palette.textSecondary else Palette.textQuaternary,
+        fontSize = 14.sp,
+    )
+}
+
+@Composable
+private fun DeleteButton(enabled: Boolean = true, onClick: () -> Unit) {
+    Box(Modifier.size(48.dp).clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(Icons.Outlined.Close, stringResource(R.string.xray_delete), Modifier.size(18.dp), tint = Palette.textQuaternary)
     }
 }

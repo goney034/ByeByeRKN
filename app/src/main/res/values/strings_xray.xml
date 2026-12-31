@@ -18,11 +18,17 @@
     <string name="xray_encrypted">Encrypted NPV files are not supported</string>
     <string name="xray_ping">Ping: %1$d ms</string>
     <string name="xray_duration">Connected: %1$s</string>
-    <string name="xray_subs">Subscription links</string>
     <string name="xray_sub_add">Add from clipboard</string>
     <string name="xray_sub_update">Update all</string>
     <string name="xray_sub_bad">Copy an https:// subscription link first</string>
     <string name="xray_sub_failed">Could not read the subscription</string>
     <string name="xray_sub_done">Servers received: %1$d</string>
     <string name="xray_no_tls">The core refuses this server: it has no encryption (no TLS)</string>
+    <string name="xray_title">Your own server</string>
+    <string name="xray_about">For V2Ray servers you bought or set up. Separate from WARP on Home.</string>
+    <string name="xray_add">Add server or subscription</string>
+    <string name="xray_servers">Servers</string>
+    <string name="xray_test">Ping all</string>
+    <string name="xray_dead">No ping</string>
+    <string name="xray_ms">%1$d ms</string>
 </resources>

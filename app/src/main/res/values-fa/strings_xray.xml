@@ -18,11 +18,17 @@
     <string name="xray_encrypted">فایل‌های رمزنگاری‌شده NPV پشتیبانی نمی‌شن</string>
     <string name="xray_ping">پینگ: %1$d میلی‌ثانیه</string>
     <string name="xray_duration">مدت اتصال: %1$s</string>
-    <string name="xray_subs">ساب لینک‌ها</string>
     <string name="xray_sub_add">افزودن از کلیپ‌بورد</string>
     <string name="xray_sub_update">به‌روزرسانی همه</string>
     <string name="xray_sub_bad">اول یه لینک ساب https:// کپی کن</string>
     <string name="xray_sub_failed">ساب خونده نشد</string>
     <string name="xray_sub_done">%1$d سرور دریافت شد</string>
     <string name="xray_no_tls">هسته این سرور رو قبول نمی‌کنه چون رمزنگاری (TLS) نداره</string>
+    <string name="xray_title">اتصال با سرور خودت</string>
+    <string name="xray_about">برای سرورهای V2Ray که خریدی یا ساختی. جدا از WARP صفحه خانه‌ست.</string>
+    <string name="xray_add">افزودن سرور یا ساب</string>
+    <string name="xray_servers">سرورها</string>
+    <string name="xray_test">تست پینگ همه</string>
+    <string name="xray_dead">پینگ نداد</string>
+    <string name="xray_ms">%1$d ms</string>
 </resources>

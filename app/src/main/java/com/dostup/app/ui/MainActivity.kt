@@ -22,8 +22,8 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.List
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -144,9 +144,9 @@ private fun DostupRoot(app: DostupApp, connectRequested: Boolean, onConnectHandl
         bottomBar = {
             NavigationBar(color = Palette.bgBase) {
                 NavItem(tab == 0, { tab = 0 }, Icons.Outlined.Home, stringResource(R.string.nav_home))
+                NavItem(tab == 3, { tab = 3 }, Icons.AutoMirrored.Outlined.Send, "Xray", Palette.xray)
                 NavItem(tab == 1, { tab = 1 }, Icons.AutoMirrored.Outlined.List, stringResource(R.string.nav_apps))
                 NavItem(tab == 2, { tab = 2 }, Icons.Outlined.Settings, stringResource(R.string.nav_settings))
-                NavItem(tab == 3, { tab = 3 }, Icons.Outlined.Lock, "Xray", Palette.xray)
             }
         },
     ) { padding ->

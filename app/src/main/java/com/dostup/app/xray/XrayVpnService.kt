@@ -18,6 +18,8 @@ import go.Seq
 import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
 import libv2ray.Libv2ray
+import org.json.JSONArray
+import java.io.File
 import java.util.concurrent.Executors
 
 /**
@@ -34,6 +36,8 @@ class XrayVpnService : VpnService() {
     private var since = 0L
     private val pinger = Executors.newSingleThreadExecutor()
     private var pinging = false
+    private val testers = Executors.newFixedThreadPool(4)
+    private var testsLeft = 0
 
     private val commands = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -54,6 +58,10 @@ class XrayVpnService : VpnService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_TEST) {
+            worker.execute { testAll() }
+            return START_NOT_STICKY
+        }
         val config = intent?.takeIf { it.action == ACTION_START }?.getStringExtra(EXTRA_CONFIG)
         if (config == null) {
             stopSelf(startId)
@@ -101,12 +109,29 @@ class XrayVpnService : VpnService() {
         if (pinging) return
         pinging = true
         pinger.execute {
-            val delay = runCatching { controller.measureDelay("https://www.gstatic.com/generate_204") }
+            val delay = runCatching { controller.measureDelay(TEST_URL) }
             worker.execute {
                 pinging = false
                 if (core !== controller) return@execute
                 ping = delay.getOrDefault(-1L)
                 publish(if (delay.isSuccess) CONNECTED else NO_REPLY)
+            }
+        }
+    }
+
+    /** Each server gets its own throwaway core, so this works with or without a connection. */
+    private fun testAll() {
+        if (testsLeft > 0) return
+        val list = runCatching { JSONArray(testFile(this).readText()) }.getOrNull() ?: JSONArray()
+        testsLeft = list.length()
+        repeat(list.length()) { i ->
+            val raw = list.getString(i)
+            testers.execute {
+                val ms = runCatching {
+                    Libv2ray.measureOutboundDelay(LinkParser.config(LinkParser.parse(raw)!!), TEST_URL)
+                }.getOrDefault(-1L)
+                sendBroadcast(Intent(ACTION_TESTED).setPackage(packageName).putExtra(EXTRA_SERVER, raw).putExtra(EXTRA_PING, ms))
+                worker.execute { if (--testsLeft == 0 && core == null) stopSelf() }
             }
         }
     }
@@ -123,7 +148,7 @@ class XrayVpnService : VpnService() {
         close()
         publish(OFF)
         stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        if (testsLeft == 0) stopSelf()
     }
 
     override fun onRevoke() {
@@ -135,6 +160,7 @@ class XrayVpnService : VpnService() {
         worker.execute { close() }
         worker.shutdown()
         pinger.shutdown()
+        testers.shutdown()
         super.onDestroy()
     }
 
@@ -160,6 +186,18 @@ class XrayVpnService : VpnService() {
         private const val ACTION_START = "com.dostup.app.xray.START"
         private const val ACTION_STOP = "com.dostup.app.xray.STOP"
         private const val ACTION_QUERY = "com.dostup.app.xray.QUERY"
+        private const val ACTION_TEST = "com.dostup.app.xray.TEST"
+        const val ACTION_TESTED = "com.dostup.app.xray.TESTED"
+        const val EXTRA_SERVER = "server"
+        private const val TEST_URL = "https://www.gstatic.com/generate_204"
+
+        private fun testFile(context: Context) = File(context.cacheDir, "xray-test.json")
+
+        /** A file, not an extra: a large subscription would overflow the Intent. */
+        fun test(context: Context, servers: List<String>) {
+            testFile(context).writeText(JSONArray(servers).toString())
+            context.startService(Intent(context, XrayVpnService::class.java).setAction(ACTION_TEST))
+        }
         const val ACTION_STATUS = "com.dostup.app.xray.STATUS"
         const val EXTRA_STATUS = "status"
         const val EXTRA_DETAIL = "detail"
