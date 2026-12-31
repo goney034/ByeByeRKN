@@ -131,7 +131,19 @@ fun HomeScreen(
         }
     }
     val button: @Composable (Dp) -> Unit = { size ->
-        ConnectButton(status, Modifier.focusRequester(buttonFocus), size) {
+        ConnectButton(
+            connected = status is VpnStatus.Connected,
+            working = status is VpnStatus.Working,
+            label = stringResource(when (status) {
+                is VpnStatus.Connected -> R.string.action_disconnect
+                is VpnStatus.Working -> R.string.status_connecting
+                VpnStatus.Disconnecting -> R.string.status_disconnecting
+                else -> R.string.action_connect
+            }),
+            modifier = Modifier.focusRequester(buttonFocus),
+            diameter = size,
+            enabled = status != VpnStatus.Disconnecting,
+        ) {
             when (status) {
                 VpnStatus.Disconnected, is VpnStatus.Failed -> requestConnect()
                 else -> vpn.disconnect()
@@ -177,9 +189,16 @@ private val WIDE_LAYOUT_MIN_WIDTH = 600.dp
 
 /** Amnezia-style connect button: a thin ring with a soft glow, a spinning arc while connecting. */
 @Composable
-private fun ConnectButton(status: VpnStatus, modifier: Modifier = Modifier, diameter: Dp = 190.dp, onClick: () -> Unit) {
-    val connected = status is VpnStatus.Connected
-    val working = status is VpnStatus.Working
+internal fun ConnectButton(
+    connected: Boolean,
+    working: Boolean,
+    label: String,
+    modifier: Modifier = Modifier,
+    diameter: Dp = 190.dp,
+    enabled: Boolean = true,
+    accent: Color = Palette.brand,
+    onClick: () -> Unit,
+) {
     val active by animateFloatAsState(if (connected) 1f else 0f, tween(230), label = "ring")
     val sweep by animateFloatAsState(if (working) 160f else 360f, tween(260), label = "sweep")
 
@@ -222,9 +241,9 @@ private fun ConnectButton(status: VpnStatus, modifier: Modifier = Modifier, diam
                         center = Offset(size.width / 2, size.height / 2),
                         radius = outer,
                 )
-                val idle = if (focused) Palette.brand else Palette.textSecondary
+                val idle = if (focused) accent else Palette.textSecondary
                 val dim = halo(idle)
-                val bright = halo(Palette.brand)
+                val bright = halo(accent)
                 val style = Stroke(stroke, cap = StrokeCap.Round)
                 onDrawBehind {
                     val progress = active.coerceIn(0f, 1f)
@@ -232,7 +251,7 @@ private fun ConnectButton(status: VpnStatus, modifier: Modifier = Modifier, diam
                     if (progress > 0f) drawCircle(bright, outer, alpha = progress)
                     rotate(rotation) {
                         drawArc(
-                            color = lerp(idle, Palette.brand, progress),
+                            color = lerp(idle, accent, progress),
                             startAngle = 100f,
                             sweepAngle = sweep,
                             useCenter = false,
@@ -245,17 +264,12 @@ private fun ConnectButton(status: VpnStatus, modifier: Modifier = Modifier, diam
             }
             // Clipped after drawing so the glow can spill outside the circle.
             .clip(RoundedCornerShape(50))
-            .clickable(interaction, indication = null, enabled = status != VpnStatus.Disconnecting, onClick = onClick),
+            .clickable(interaction, indication = null, enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            when (status) {
-                is VpnStatus.Connected -> stringResource(R.string.action_disconnect)
-                is VpnStatus.Working -> stringResource(R.string.status_connecting)
-                VpnStatus.Disconnecting -> stringResource(R.string.status_disconnecting)
-                else -> stringResource(R.string.action_connect)
-            },
-            color = if (connected) Palette.brand else Palette.textPrimary,
+            label,
+            color = if (connected) accent else Palette.textPrimary,
             fontSize = (20f * diameter.value / 190f).sp,
             fontWeight = FontWeight.Bold,
             textAlign = TextAlign.Center,

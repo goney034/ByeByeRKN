@@ -146,7 +146,7 @@ private fun DostupRoot(app: DostupApp, connectRequested: Boolean, onConnectHandl
                 NavItem(tab == 0, { tab = 0 }, Icons.Outlined.Home, stringResource(R.string.nav_home))
                 NavItem(tab == 1, { tab = 1 }, Icons.AutoMirrored.Outlined.List, stringResource(R.string.nav_apps))
                 NavItem(tab == 2, { tab = 2 }, Icons.Outlined.Settings, stringResource(R.string.nav_settings))
-                NavItem(tab == 3, { tab = 3 }, Icons.Outlined.Lock, "Xray")
+                NavItem(tab == 3, { tab = 3 }, Icons.Outlined.Lock, "Xray", Palette.xray)
             }
         },
     ) { padding ->

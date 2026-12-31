@@ -28,6 +28,19 @@ jobs:
       - name: Build debug APK
         run: ./gradlew testDebugUnitTest assembleDebug --no-daemon
 
+      - uses: actions/setup-go@v5
+        with:
+          go-version: stable
+          cache: false
+
+      # The same core commit the app's libv2ray is built from: it must accept what LinkParser writes.
+      - name: Load the generated configs with the Xray core
+        run: |
+          go install github.com/xtls/xray-core/main@cb0b20ee851d
+          n=0
+          for f in app/build/xray-configs/*.json; do "$(go env GOPATH)/bin/main" run -test -config "$f"; n=$((n+1)); done
+          test "$n" -ge 9
+
       - uses: actions/upload-artifact@v4
         with:
           name: ByeByeRKN-fa-debug-apk

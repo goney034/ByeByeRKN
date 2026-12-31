@@ -70,8 +70,8 @@ fun RowDivider() {
  * so it can't show the brand color only on the selected tab.
  */
 @Composable
-fun RowScope.NavItem(selected: Boolean, onClick: () -> Unit, icon: ImageVector, label: String) {
-    val color by animateColorAsState(if (selected) Palette.brand else Palette.textQuaternary, label = "nav")
+fun RowScope.NavItem(selected: Boolean, onClick: () -> Unit, icon: ImageVector, label: String, accent: Color = Palette.brand) {
+    val color by animateColorAsState(if (selected) accent else Palette.textQuaternary, label = "nav")
     val interaction = remember { MutableInteractionSource() }
     // No ripple on touch, but a remote or keyboard has to see which tab it is on.
     val focused by interaction.collectIsFocusedAsState()

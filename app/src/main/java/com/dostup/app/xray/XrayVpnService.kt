@@ -30,10 +30,18 @@ class XrayVpnService : VpnService() {
     private var tun: ParcelFileDescriptor? = null
     private var status = OFF
     private var detail = ""
+    private var ping = -1L
+    private var since = 0L
+    private val pinger = Executors.newSingleThreadExecutor()
+    private var pinging = false
 
     private val commands = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            if (intent.action == ACTION_STOP) shutdown() else worker.execute { publish(status, detail) }
+            if (intent.action == ACTION_STOP) shutdown() else worker.execute {
+                publish(status, detail)
+                // The screen asks every few seconds while it is visible, so nothing pings in the background.
+                if (status == CONNECTED || status == NO_REPLY) measure()
+            }
         }
     }
 
@@ -75,9 +83,9 @@ class XrayVpnService : VpnService() {
             })
             core = controller
             controller.startLoop(config, fd.fd)
+            since = System.currentTimeMillis()
             // A started core says nothing about the server, so ask it for a real page.
-            val delay = runCatching { controller.measureDelay("https://www.gstatic.com/generate_204") }
-            delay.onSuccess { publish(CONNECTED, "$it ms") }.onFailure { publish(NO_REPLY, it.message.orEmpty()) }
+            measure()
         } catch (e: Exception) {
             Log.w(TAG, "start failed", e)
             close()
@@ -87,11 +95,28 @@ class XrayVpnService : VpnService() {
         }
     }
 
+    /** Worker thread only. The request itself runs aside, so disconnecting never waits for it. */
+    private fun measure() {
+        val controller = core ?: return
+        if (pinging) return
+        pinging = true
+        pinger.execute {
+            val delay = runCatching { controller.measureDelay("https://www.gstatic.com/generate_204") }
+            worker.execute {
+                pinging = false
+                if (core !== controller) return@execute
+                ping = delay.getOrDefault(-1L)
+                publish(if (delay.isSuccess) CONNECTED else NO_REPLY)
+            }
+        }
+    }
+
     private fun close() {
         runCatching { core?.stopLoop() }.onFailure { Log.w(TAG, "stop failed", it) }
         runCatching { tun?.close() }
         core = null
         tun = null
+        ping = -1
     }
 
     private fun shutdown() = worker.execute {
@@ -109,13 +134,15 @@ class XrayVpnService : VpnService() {
         unregisterReceiver(commands)
         worker.execute { close() }
         worker.shutdown()
+        pinger.shutdown()
         super.onDestroy()
     }
 
     private fun publish(newStatus: String, newDetail: String = "") {
         status = newStatus
         detail = newDetail
-        sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra(EXTRA_STATUS, status).putExtra(EXTRA_DETAIL, detail))
+        sendBroadcast(Intent(ACTION_STATUS).setPackage(packageName).putExtra(EXTRA_STATUS, status).putExtra(EXTRA_DETAIL, detail)
+            .putExtra(EXTRA_PING, ping).putExtra(EXTRA_SINCE, since))
     }
 
     private fun notification(): Notification {
@@ -136,6 +163,8 @@ class XrayVpnService : VpnService() {
         const val ACTION_STATUS = "com.dostup.app.xray.STATUS"
         const val EXTRA_STATUS = "status"
         const val EXTRA_DETAIL = "detail"
+        const val EXTRA_PING = "ping"
+        const val EXTRA_SINCE = "since"
         private const val EXTRA_CONFIG = "config"
         const val OFF = "off"
         const val CONNECTING = "connecting"

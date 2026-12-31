@@ -36,6 +36,8 @@ object Palette {
     val textQuaternary get() = pick(0xFF86868F, 0xFF7C828C)
     /** ByeByeRKN brand cyan: the connected ring, accent text and active controls. */
     val brand get() = pick(0xFF00D5FE, 0xFF0090B0)
+    /** The Xray tab's own accent, so it can't be mistaken for the WARP screen. */
+    val xray get() = pick(0xFFA78BFA, 0xFF7C3AED)
     val brandDark get() = pick(0xFF009FC0, 0xFF006E88)
     /** Brand washed onto the background, for selected chips and tabs. */
     val brandTint get() = pick(0xFF0A2A31, 0xFFD3F1F8)

@@ -45,7 +45,23 @@ object LinkParser {
         val list = root.optJSONArray("outbounds") ?: JSONArray().put(root)
         // Only the proxy outbound is taken: imported inbounds or log paths never reach the core.
         val out = (0 until list.length()).map { list.getJSONObject(it) }.first { it.optString("protocol") in PROXIES }
+        out.optJSONObject("settings")?.let { out.put("settings", flatten(it)) }
         return Server(root.optString("remarks").ifBlank { out.getString("protocol") }, out)
+    }
+
+    /** Older exports nest the server in "vnext"/"servers", which this core no longer accepts. */
+    private fun flatten(settings: JSONObject): JSONObject {
+        val server = (settings.optJSONArray("vnext") ?: settings.optJSONArray("servers"))?.optJSONObject(0) ?: return settings
+        val user = server.optJSONArray("users")?.optJSONObject(0)
+        val flat = JSONObject()
+        for (source in listOfNotNull(server, user)) for (key in source.keys()) if (key != "users") flat.put(key, source.get(key))
+        return flat
+    }
+
+    /** A subscription body: links one per line, usually wrapped in base64. */
+    fun subscription(body: String): List<String> {
+        val text = if ("://" in body) body else runCatching { b64(body.filterNot { it.isWhitespace() }) }.getOrDefault("")
+        return split(text).filter { parse(it) != null }.distinct()
     }
 
     private fun b64(s: String): String {
@@ -72,10 +88,9 @@ object LinkParser {
         val settings = if (protocol == "vless") {
             val user = JSONObject().put("id", id).put("encryption", l.query["encryption"] ?: "none")
             l.query["flow"]?.takeIf { it.isNotEmpty() }?.let { user.put("flow", it) }
-            JSONObject().put("vnext", JSONArray().put(JSONObject().put("address", l.host).put("port", l.port)
-                .put("users", JSONArray().put(user))))
+            user.put("address", l.host).put("port", l.port)
         } else {
-            JSONObject().put("servers", JSONArray().put(JSONObject().put("address", l.host).put("port", l.port).put("password", id)))
+            JSONObject().put("address", l.host).put("port", l.port).put("password", id)
         }
         val query = if (protocol == "trojan" && "security" !in l.query) l.query + ("security" to "tls") else l.query
         return Server(l.name.ifBlank { l.host }, outbound(protocol, settings, stream(query)))
@@ -84,10 +99,8 @@ object LinkParser {
     private fun vmess(link: String): Server {
         val j = JSONObject(b64(link.substringAfter("://")))
         val host = j.getString("add")
-        val user = JSONObject().put("id", j.getString("id")).put("alterId", j.optString("aid").toIntOrNull() ?: 0)
-            .put("security", j.optString("scy").ifBlank { "auto" })
-        val settings = JSONObject().put("vnext", JSONArray().put(JSONObject().put("address", host)
-            .put("port", j.getString("port").toInt()).put("users", JSONArray().put(user))))
+        val settings = JSONObject().put("address", host).put("port", j.getString("port").toInt())
+            .put("id", j.getString("id")).put("security", j.optString("scy").ifBlank { "auto" })
         // vmess JSON uses its own key names; map them onto the URI ones.
         val net = j.optString("net").ifBlank { "tcp" }
         val q = mutableMapOf("type" to net, "security" to j.optString("tls"), "headerType" to j.optString("type"))
@@ -108,7 +121,7 @@ object LinkParser {
         val server = JSONObject().put("address", host).put("port", address.substringAfterLast(':').toInt())
             .put("method", creds.substringBefore(':')).put("password", creds.substringAfter(':'))
         val name = dec(link.substringAfter('#', "")).ifBlank { host }
-        return Server(name, outbound("shadowsocks", JSONObject().put("servers", JSONArray().put(server)), null))
+        return Server(name, outbound("shadowsocks", server, null))
     }
 
     private fun socks(link: String): Server {
@@ -116,9 +129,9 @@ object LinkParser {
         val server = JSONObject().put("address", l.host).put("port", l.port)
         if (l.user.isNotEmpty()) {
             val creds = if (':' in l.user) dec(l.user) else b64(dec(l.user))
-            server.put("users", JSONArray().put(JSONObject().put("user", creds.substringBefore(':')).put("pass", creds.substringAfter(':'))))
+            server.put("user", creds.substringBefore(':')).put("pass", creds.substringAfter(':'))
         }
-        return Server(l.name.ifBlank { l.host }, outbound("socks", JSONObject().put("servers", JSONArray().put(server)), null))
+        return Server(l.name.ifBlank { l.host }, outbound("socks", server, null))
     }
 
     private fun outbound(protocol: String, settings: JSONObject, stream: JSONObject?): JSONObject {

@@ -16,4 +16,13 @@
     <string name="xray_nothing">No new supported server found</string>
     <string name="xray_read_failed">The file could not be read</string>
     <string name="xray_encrypted">Encrypted NPV files are not supported</string>
+    <string name="xray_ping">Ping: %1$d ms</string>
+    <string name="xray_duration">Connected: %1$s</string>
+    <string name="xray_subs">Subscription links</string>
+    <string name="xray_sub_add">Add from clipboard</string>
+    <string name="xray_sub_update">Update all</string>
+    <string name="xray_sub_bad">Copy an https:// subscription link first</string>
+    <string name="xray_sub_failed">Could not read the subscription</string>
+    <string name="xray_sub_done">Servers received: %1$d</string>
+    <string name="xray_no_tls">The core refuses this server: it has no encryption (no TLS)</string>
 </resources>
