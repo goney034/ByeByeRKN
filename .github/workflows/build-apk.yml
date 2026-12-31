@@ -26,7 +26,7 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-36" || true
 
       - name: Build debug APK
-        run: ./gradlew testDebugUnitTest assembleDebug --no-daemon
+        run: ./gradlew testDebugUnitTest assembleDebug assembleRelease --no-daemon
 
       - uses: actions/setup-go@v5
         with:

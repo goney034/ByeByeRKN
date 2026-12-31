@@ -5,7 +5,9 @@ name: Sync with upstream
 #   2. copies strings that upstream added but values-fa does not have yet into values-fa in English,
 #      so a Persian phone shows English for them instead of Russian, and opens an issue listing them,
 #   3. builds the app once as a check; nothing is pushed if the build fails,
-#   4. pushes to main. It never publishes a release: the owner is asked first.
+#   4. pushes to main,
+#   5. when upstream raised its version, publishes a release (the owner approved this for upstream
+#      updates only; every other release still needs asking first).
 # Runs every day and can be started by hand from the Actions tab.
 on:
   schedule:
@@ -57,7 +59,10 @@ jobs:
             # every release. When that is the only conflict, upstream's version wins.
             if [ "$conflicts" = "app/build.gradle.kts" ]; then
               echo "Only the version number conflicts: taking upstream's build.gradle.kts."
-              git checkout --theirs -- app/build.gradle.kts
+              # Only the clashing lines take upstream's side: the fork's Xray dependency must stay.
+              for n in 1 2 3; do git show ":$n:app/build.gradle.kts" > "$RUNNER_TEMP/gradle$n"; done
+              git merge-file --theirs "$RUNNER_TEMP/gradle2" "$RUNNER_TEMP/gradle1" "$RUNNER_TEMP/gradle3"
+              cp "$RUNNER_TEMP/gradle2" app/build.gradle.kts
               git add app/build.gradle.kts
               git commit --no-edit
             else
@@ -99,11 +104,22 @@ jobs:
 
       - name: Build as a check
         if: steps.fetch.outputs.new != '0'
-        run: ./gradlew assembleDebug --no-daemon
+        run: ./gradlew testDebugUnitTest assembleRelease --no-daemon
 
       - name: Push
         if: steps.fetch.outputs.new != '0'
         run: git push origin HEAD:main
+
+      - name: Release the new version
+        if: steps.fetch.outputs.new != '0'
+        run: |
+          name() { grep -oP 'versionName = "\K[^"]+'; }
+          new=$(name < app/build.gradle.kts)
+          old=$(git show "$GITHUB_SHA:app/build.gradle.kts" | name)
+          # release.yml replaces a release with the same tag, so never reuse one.
+          if [ "$new" != "$old" ] && ! gh release view "v$new" > /dev/null 2>&1; then
+            gh workflow run release.yml --ref main -f tag="v$new"
+          fi
 
       - name: Open an issue for untranslated strings
         if: steps.fetch.outputs.new != '0'
