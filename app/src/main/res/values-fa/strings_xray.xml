@@ -16,7 +16,6 @@
     <string name="xray_nothing">سرور جدیدِ پشتیبانی‌شده‌ای پیدا نشد</string>
     <string name="xray_read_failed">فایل خونده نشد</string>
     <string name="xray_encrypted">فایل‌های رمزنگاری‌شده NPV پشتیبانی نمی‌شن</string>
-    <string name="xray_ping">پینگ: %1$d میلی‌ثانیه</string>
     <string name="xray_duration">مدت اتصال: %1$s</string>
     <string name="xray_sub_add">افزودن از کلیپ‌بورد</string>
     <string name="xray_sub_update">به‌روزرسانی همه</string>

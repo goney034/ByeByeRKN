@@ -16,7 +16,6 @@
     <string name="xray_nothing">No new supported server found</string>
     <string name="xray_read_failed">The file could not be read</string>
     <string name="xray_encrypted">Encrypted NPV files are not supported</string>
-    <string name="xray_ping">Ping: %1$d ms</string>
     <string name="xray_duration">Connected: %1$s</string>
     <string name="xray_sub_add">Add from clipboard</string>
     <string name="xray_sub_update">Update all</string>

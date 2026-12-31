@@ -7,7 +7,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.net.Uri
+import android.net.TrafficStats
 import android.net.VpnService
+import android.os.Process
+import android.os.SystemClock
 import android.widget.Toast
 import android.text.format.DateUtils
 import androidx.compose.animation.animateContentSize
@@ -65,6 +68,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import com.dostup.app.R
+import com.dostup.app.vpn.Traffic
+import com.dostup.app.vpn.TrafficMeter
 import com.dostup.app.vpn.VpnController
 import com.dostup.app.vpn.VpnStatus
 import com.dostup.app.xray.LinkParser
@@ -146,6 +151,7 @@ fun XrayScreen(vpn: VpnController) {
     var drawer by rememberSaveable { mutableStateOf(false) }
     var tests by remember { mutableStateOf(emptyMap<String, Long>()) }
     var testing by remember { mutableStateOf(false) }
+    var traffic by remember { mutableStateOf(Traffic()) }
 
     DisposableEffect(Unit) {
         val receiver = object : BroadcastReceiver() {
@@ -168,9 +174,13 @@ fun XrayScreen(vpn: VpnController) {
     LaunchedEffect(owner) {
         owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
             var tick = 0
+            val meter = TrafficMeter()
+            val uid = Process.myUid()
             while (true) {
                 if (tick++ % 3 == 0) XrayVpnService.query(context)
                 now = System.currentTimeMillis()
+                // The VPN leaves this app out, so the app's own traffic is what the core moves.
+                traffic = meter.sample(Traffic(TrafficStats.getUidRxBytes(uid), TrafficStats.getUidTxBytes(uid)), SystemClock.elapsedRealtime())
                 delay(1000)
             }
         }
@@ -304,9 +314,9 @@ fun XrayScreen(vpn: VpnController) {
                 Column(Modifier.fillMaxWidth().padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(server?.name ?: stringResource(R.string.xray_pick), color = Palette.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                     server?.let { Text(it.outbound.optString("protocol"), color = Palette.textTertiary, fontSize = 13.sp) }
-                    if (active && ping >= 0) {
-                        Spacer(Modifier.height(6.dp))
-                        Text(stringResource(R.string.xray_ping, ping), color = Palette.xray, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    if (active) {
+                        Spacer(Modifier.height(14.dp))
+                        StatsRow(traffic, ping.takeIf { it >= 0 }, Palette.xray)
                     }
                 }
             }

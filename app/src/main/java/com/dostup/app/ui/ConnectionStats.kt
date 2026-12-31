@@ -33,6 +33,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.dostup.app.R
 import com.dostup.app.vpn.ResponseLevel
+import com.dostup.app.vpn.Traffic
 import com.dostup.app.vpn.VpnController
 import com.dostup.app.vpn.VpnStatus
 import top.yukonga.miuix.kmp.basic.Text
@@ -41,6 +42,12 @@ import top.yukonga.miuix.kmp.basic.Text
 internal fun ConnectionStats(vpn: VpnController, session: VpnStatus.Connected) = key(session) {
     val traffic by vpn.traffic.collectAsStateWithLifecycle()
     val response by remember(vpn) { vpn.responseTimes(session) }.collectAsStateWithLifecycle(initialValue = null)
+    StatsRow(traffic, response)
+}
+
+/** Shared with the Xray tab, which passes its own accent. */
+@Composable
+internal fun StatsRow(traffic: Traffic, response: Long?, accent: Color = Palette.brand) {
     val level = ResponseLevel.of(response)
     val latency = response?.let { stringResource(R.string.unit_ms, it) } ?: "—"
     val down = rate(traffic.rxPerSecond)
@@ -66,10 +73,10 @@ internal fun ConnectionStats(vpn: VpnController, session: VpnStatus.Connected) =
                     Metric(responseTitle, latency, Modifier.weight(1f)) { Signal(level) }
                 }
                 Metric(stringResource(R.string.stat_download), down, Modifier.weight(1f)) {
-                    Arrow(download = true)
+                    Arrow(download = true, accent)
                 }
                 Metric(stringResource(R.string.stat_upload), up, Modifier.weight(1f)) {
-                    Arrow(download = false)
+                    Arrow(download = false, accent)
                 }
             }
         }
@@ -120,10 +127,9 @@ private fun Signal(level: ResponseLevel) {
 }
 
 @Composable
-private fun Arrow(download: Boolean) {
+private fun Arrow(download: Boolean, color: Color) {
     Canvas(Modifier.size(16.dp)) {
         val unit = size.width / 16
-        val color = Palette.brand
         val direction = if (download) 1 else -1
         val tip = center + Offset(0f, direction * 5.5f * unit)
         fun line(from: Offset) = drawLine(color, from, tip, 1.8f * unit, StrokeCap.Round)
